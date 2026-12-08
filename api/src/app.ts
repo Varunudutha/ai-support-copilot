@@ -6,6 +6,7 @@ import { rateLimit } from 'express-rate-limit'
 import { env } from './config/env.js'
 import authRoutes from './routes/authRoutes.js'
 import workspaceRoutes from './routes/workspaceRoutes.js'
+import teamRoutes from './routes/teamRoutes.js'
 import knowledgeDocumentRoutes from './routes/knowledgeDocumentRoutes.js'
 import conversationRoutes from './routes/conversationRoutes.js'
 import widgetRoutes from './routes/widgetRoutes.js'
@@ -51,6 +52,7 @@ app.use('/api/workspaces/:workspaceId/customers', customerRoutes)
 app.use('/api/workspaces/:workspaceId/ai-config', aiConfigRoutes)
 app.use('/api/workspaces/:workspaceId/analytics', analyticsRoutes)
 app.use('/api/workspaces/:workspaceId/settings', settingsRoutes)
+app.use('/api/workspaces/:workspaceId/team', teamRoutes)
 app.use('/api/workspaces', workspaceRoutes)
 app.use(notFound)
 app.use(errorHandler)

@@ -37,6 +37,7 @@ import { ConversationsPage } from './components/dashboard/ConversationsPage'
 import { AgentInboxPage } from './components/dashboard/AgentInboxPage'
 import { WidgetConfigPage } from './components/dashboard/WidgetConfigPage'
 import { CustomerPage } from './components/dashboard/CustomerPage'
+import { TeamMembersPage } from './components/dashboard/TeamMembersPage'
 import { WorkspaceSettingsPage } from './components/dashboard/WorkspaceSettingsPage'
 import './conversations.css'
 import './customers.css'
@@ -302,6 +303,8 @@ function AppContent() {
             <ConversationsPage />
           ) : activePage === 'Settings' ? (
             <WorkspaceSettingsPage key={currentWorkspaceId} />
+          ) : activePage === 'Team members' ? (
+            <TeamMembersPage />
           ) : activePage === 'Customers' ? (
             <CustomerPage />
           ) : activePage === 'Agent inbox' ? (

@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, Building2, Check, Eye, EyeOff, ShieldCheck, Sparkles, Zap } from 'lucide-react'
-import { useAuth } from '../../auth/AuthContext'
+import { useAuth, type WorkspaceMembership } from '../../auth/AuthContext'
+import './team-onboarding.css'
 
 function AuthBrandPanel() {
   return (
@@ -125,16 +126,49 @@ export function RegisterPage() {
   )
 }
 
+type OnboardingMode = 'choose' | 'create' | 'join'
+
 export function WorkspaceOnboardingPage() {
-  const { user, createWorkspace, signOut } = useAuth()
+  const { user, createWorkspace, signOut, apiRequest } = useAuth()
+  const [mode, setMode] = useState<OnboardingMode>('choose')
+  const [checking, setChecking] = useState(false)
+  const [accessNotice, setAccessNotice] = useState('')
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [industry, setIndustry] = useState('General')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
+  const checkAccess = async () => {
+    if (checking) return
+    setChecking(true)
+    setError('')
+    setAccessNotice('')
+    try {
+      const profile = await apiRequest<{ memberships: WorkspaceMembership[] }>('/auth/me')
+      if (profile.memberships.length > 0) {
+        // Reload the auth provider so its membership list and workspace selection
+        // come from the server. Never grant access based on a client-side flag.
+        window.location.replace('/')
+        return
+      }
+      setAccessNotice('No workspace access yet. Ask your team administrator to add your registered email, then check again.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to check workspace access. Sign in again if your session has expired.')
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const chooseMode = (next: OnboardingMode) => {
+    setError('')
+    setAccessNotice('')
+    setMode(next)
+  }
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (mode !== 'create' || submitting) return
     setError('')
     setSubmitting(true)
     try {
@@ -151,19 +185,52 @@ export function WorkspaceOnboardingPage() {
     <main className="onboarding-page">
       <header className="onboarding-topbar"><div className="auth-mobile-brand"><span className="brand-mark"><Sparkles size={18} /></span><span className="brand-name">copilot<span>.</span></span></div><div className="onboarding-user"><span>{user?.fullName}</span><button onClick={() => void signOut()}>Sign out</button></div></header>
       <section className="onboarding-card">
-        <div className="onboarding-step"><span>01</span><i /><span>02</span><i /><span>03</span></div>
         <div className="onboarding-icon"><Building2 size={24} /></div>
-        <div className="auth-eyebrow">YOUR WORKSPACE</div>
-        <h1>Give your team a home.</h1>
-        <p className="onboarding-description">Create a workspace for your business. Your documents, assistant settings, conversations, and team access will live here.</p>
+        <div className="auth-eyebrow">WORKSPACE ACCESS</div>
+        {mode === 'choose' ? (
+          <>
+            <h1>How will you use Copilot?</h1>
+            <p className="onboarding-description">Your account is ready. Create a workspace for your business or join a team that already uses Copilot.</p>
+            <div className="team-onboarding-options">
+              <button type="button" className="team-onboarding-option" onClick={() => chooseMode('create')}>
+                <Building2 size={23} />
+                <span><strong>Create a workspace</strong><small>For business owners starting a new support team.</small></span>
+                <ArrowRight size={17} />
+              </button>
+              <button type="button" className="team-onboarding-option" onClick={() => chooseMode('join')}>
+                <ShieldCheck size={23} />
+                <span><strong>Join an existing workspace</strong><small>For teammates, agents and administrators.</small></span>
+                <ArrowRight size={17} />
+              </button>
+            </div>
+            <p className="team-onboarding-note">Already added by your administrator? Choose Join an existing workspace and check your access.</p>
+          </>
+        ) : mode === 'join' ? (
+          <>
+            <h1>Join your team.</h1>
+            <p className="onboarding-description">You do not need to create a personal workspace. Ask your administrator to add the registered email below from Team members.</p>
+            <div className="team-onboarding-email"><span>Registered email</span><strong>{user?.email}</strong></div>
+            <FormError message={error} />
+            {accessNotice && <p className="team-onboarding-notice" role="status">{accessNotice}</p>}
+            <button type="button" className="auth-submit" disabled={checking} onClick={() => void checkAccess()}>{checking ? 'Checking access…' : 'Check workspace access'} <ArrowRight size={16} /></button>
+            <button type="button" className="team-onboarding-back" disabled={checking} onClick={() => chooseMode('choose')}>Back to workspace options</button>
+            <p className="team-onboarding-note">You can sign out and return later. Your administrator controls which workspace and role you receive.</p>
+          </>
+        ) : (
+          <>
+            <h1>Give your team a home.</h1>
+            <p className="onboarding-description">Create a workspace for your business. Your documents, assistant settings, conversations, and team access will live here.</p>
         <form className="auth-form onboarding-form" onSubmit={submit}>
           <FormError message={error} />
           <label className="auth-field"><span>Business or workspace name</span><input autoFocus placeholder="e.g. Acme Studio" value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required /></label>
           <label className="auth-field"><span>Industry</span><select value={industry} onChange={(event) => setIndustry(event.target.value)}><option>General</option><option>E-commerce</option><option>Healthcare</option><option>Education</option><option>Travel & hospitality</option><option>Software & technology</option><option>Financial services</option><option>Other</option></select></label>
-          <div className="onboarding-owner-note"><ShieldCheck size={16} /><span><strong>{user?.fullName}</strong> will be the workspace owner. You can invite teammates later.</span></div>
+          <div className="onboarding-owner-note"><ShieldCheck size={16} /><span><strong>{user?.fullName}</strong> will be the workspace owner. You can add teammates with registered accounts later.</span></div>
           <button className="auth-submit" type="submit" disabled={submitting || name.trim().length < 2}>{submitting ? 'Creating workspace…' : 'Create workspace'} <ArrowRight size={16} /></button>
         </form>
-        <div className="onboarding-footnote"><Zap size={14} /> Your workspace starts on the free plan. No payment details required.</div>
+            <button type="button" className="team-onboarding-back" disabled={submitting} onClick={() => chooseMode('choose')}>Back to workspace options</button>
+            <div className="onboarding-footnote"><Zap size={14} /> Your workspace starts on the free plan. No payment details required.</div>
+          </>
+        )}
       </section>
       <footer className="onboarding-footer">© 2026 Copilot Inc. <span>Secure workspace setup</span></footer>
     </main>

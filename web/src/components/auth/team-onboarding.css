@@ -1,0 +1,14 @@
+.team-onboarding-options { display: grid; gap: 12px; margin: 24px 0 16px; text-align: left; }
+.team-onboarding-option { width: 100%; display: flex; align-items: center; gap: 14px; padding: 16px; background: #fff; border: 1px solid #dce0ee; border-radius: 12px; text-align: left; color: #243047; cursor: pointer; font: inherit; }
+.team-onboarding-option:hover, .team-onboarding-option:focus-visible { border-color: #5968e8; background: #f7f7ff; }
+.team-onboarding-option > svg { flex-shrink: 0; color: #5968e8; }
+.team-onboarding-option > span { flex: 1; min-width: 0; }
+.team-onboarding-option strong, .team-onboarding-option small { display: block; }
+.team-onboarding-option small { margin-top: 5px; line-height: 1.5; color: #64748b; }
+.team-onboarding-email { margin: 20px 0; padding: 15px; border: 1px solid #e1e5f0; border-radius: 10px; text-align: left; background: #f8f9ff; overflow-wrap: anywhere; }
+.team-onboarding-email span { display: block; font-size: 12px; color: #64748b; margin-bottom: 5px; }
+.team-onboarding-email strong { color: #243047; }
+.team-onboarding-back { display: block; margin: 16px auto 0; border: 0; background: transparent; color: #4855d5; cursor: pointer; font: inherit; }
+.team-onboarding-back:disabled { opacity: .5; cursor: not-allowed; }
+.team-onboarding-note { font-size: 13px; color: #64748b; line-height: 1.6; margin: 16px 0 0; }
+.team-onboarding-notice { text-align: left; border: 1px solid #f1d6a0; color: #854d0e; padding: 12px; border-radius: 9px; background: #fffaf0; font-size: 13px; line-height: 1.5; margin: 0 0 14px; }
