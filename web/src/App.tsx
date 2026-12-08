@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { LiveDashboard } from './components/dashboard/LiveDashboard'
 import type { ChartRange } from './data/dashboard'
+import { AnalyticsPage } from './components/dashboard/AnalyticsPage'
 import { AIAssistantPage } from './components/dashboard/AIAssistantPage'
 import { KnowledgeBasePage } from './components/knowledge/KnowledgeBasePage'
 import { ConversationsPage } from './components/dashboard/ConversationsPage'
@@ -304,6 +305,8 @@ function AppContent() {
             <AgentInboxPage />
           ) : activePage === 'Widget' ? (
             <WidgetConfigPage />
+          ) : activePage === 'Analytics' ? (
+            <AnalyticsPage key={currentWorkspaceId} />
           ) : activePage === 'AI assistant' ? (
             <AIAssistantPage key={currentWorkspaceId} />
           ) : activePage === 'Knowledge base' ? (
