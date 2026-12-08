@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { LiveDashboard } from './components/dashboard/LiveDashboard'
 import type { ChartRange } from './data/dashboard'
+import { AIAssistantPage } from './components/dashboard/AIAssistantPage'
 import { KnowledgeBasePage } from './components/knowledge/KnowledgeBasePage'
 import { ConversationsPage } from './components/dashboard/ConversationsPage'
 import { AgentInboxPage } from './components/dashboard/AgentInboxPage'
@@ -303,6 +304,8 @@ function AppContent() {
             <AgentInboxPage />
           ) : activePage === 'Widget' ? (
             <WidgetConfigPage />
+          ) : activePage === 'AI assistant' ? (
+            <AIAssistantPage key={currentWorkspaceId} />
           ) : activePage === 'Knowledge base' ? (
             <KnowledgeBasePage />
           ) : (
@@ -311,7 +314,7 @@ function AppContent() {
           <footer className="app-footer"><span>© 2026 Copilot Inc.</span><span><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#status">System status <i /></a></span></footer>
         </main>
       </div>
-      <button className="floating-test-button" onClick={() => navigate('Knowledge base')}><Sparkles size={16} /> Test assistant</button>
+      <button className="floating-test-button" onClick={() => navigate('AI assistant')}><Sparkles size={16} /> Test assistant</button>
     </div>
   )
 }

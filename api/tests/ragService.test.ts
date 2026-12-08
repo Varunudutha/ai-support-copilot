@@ -80,3 +80,30 @@ describe('generateRagAnswer', () => {
     expect(result).toMatchObject({ answer: RAG_NO_ANSWER, grounded: false, citations: [] })
   })
 })
+
+
+describe('workspace AI preferences', () => {
+  it('passes preferences to the model and caps retrieval', async () => {
+    searchMock.mockResolvedValue([chunk])
+    ollamaMock.mockResolvedValue({ answer: '30 days.', citationIds: ['S1'] })
+    const aiConfig = { tone: 'friendly', language: 'English', responseLength: 'short', maxSources: 2 }
+    const result = await generateRagAnswer('workspace-1', 'Return window?', 5, { aiConfig })
+    expect(searchMock).toHaveBeenCalledWith('workspace-1', 'Return window?', 2)
+    expect(ollamaMock).toHaveBeenCalledWith('Return window?', expect.any(Object), aiConfig)
+    expect(result.citations).toHaveLength(1)
+  })
+  it('uses the configured fallback when no source is found', async () => {
+    searchMock.mockResolvedValue([])
+    const result = await generateRagAnswer('workspace-1', 'Unknown?', 5, { aiConfig: { fallbackMessage: 'Please contact support.' } })
+    expect(result).toMatchObject({ grounded: false, answer: 'Please contact support.', citations: [] })
+  })
+  it('excludes conversation history when history is disabled', async () => {
+    searchMock.mockResolvedValue([chunk])
+    ollamaMock.mockResolvedValue({ answer: '30 days.', citationIds: ['S1'] })
+    await generateRagAnswer('workspace-1', 'Return window?', 5, {
+      aiConfig: { maxConversationHistory: 0 },
+      conversationHistory: [{ senderType: 'customer', content: 'PRIVATE HISTORY MARKER', createdAt: new Date() }],
+    })
+    expect(ollamaMock.mock.calls[0]?.[1].context).not.toContain('PRIVATE HISTORY MARKER')
+  })
+})
