@@ -174,7 +174,7 @@ function getInitials(name: string): string {
 type InboxTab = 'assigned' | 'unassigned' | 'all'
 
 export function AgentInboxPage() {
-  const { activeWorkspace, activeWorkspaceRole, apiRequest } = useAuth()
+  const { user, activeWorkspace, activeWorkspaceRole, apiRequest } = useAuth()
   const workspaceId = activeWorkspace?.id ?? ''
 
   // Conversation list state
@@ -321,9 +321,9 @@ export function AgentInboxPage() {
     // Apply tab filter
     if (activeTab === 'assigned') {
       // TODO: Check if assigned to current user - for now show pending + assigned
-      result = result.filter((c) => c.status === 'pending' || c.assignedTo)
+      result = result.filter((c) => c.status !== 'closed' && c.assignedTo === user?.id)
     } else if (activeTab === 'unassigned') {
-      result = result.filter((c) => c.status === 'open' && !c.assignedTo)
+      result = result.filter((c) => c.status !== 'closed' && !c.assignedTo)
     }
     // 'all' shows everything
 
@@ -342,16 +342,16 @@ export function AgentInboxPage() {
     }
 
     return result
-  }, [conversations, activeTab, searchQuery])
+  }, [conversations, activeTab, searchQuery, user?.id])
 
   // Tab counts
   const tabCounts = useMemo(() => {
     return {
-      assigned: conversations.filter((c) => c.status === 'pending' || c.assignedTo).length,
-      unassigned: conversations.filter((c) => c.status === 'open' && !c.assignedTo).length,
+      assigned: conversations.filter((c) => c.status !== 'closed' && c.assignedTo === user?.id).length,
+      unassigned: conversations.filter((c) => c.status !== 'closed' && !c.assignedTo).length,
       all: conversations.length,
     }
-  }, [conversations])
+  }, [conversations, user?.id])
 
   // Send agent message in selected conversation
   const handleSendMessage = async (event: FormEvent<HTMLFormElement>) => {
@@ -359,7 +359,12 @@ export function AgentInboxPage() {
 
     const trimmedContent = composerContent.trim()
 
-    if (!trimmedContent || !selectedConversation || !workspaceId || sendingMessage) return
+    if (
+      !trimmedContent || !selectedConversation || !workspaceId ||
+      sendingMessage || !canManageConversations ||
+      selectedConversation.assignedTo !== user?.id ||
+      selectedConversation.status !== 'pending'
+    ) return
 
     setSendingMessage(true)
     setComposerError('')
@@ -370,7 +375,7 @@ export function AgentInboxPage() {
         `/workspaces/${workspaceId}/conversations/${selectedConversation._id}/messages`,
         {
           method: 'POST',
-          body: JSON.stringify({ content: trimmedContent }),
+          body: JSON.stringify({ content: trimmedContent, senderType: 'agent' }),
         },
       )
 
@@ -442,7 +447,7 @@ export function AgentInboxPage() {
 
   // Check if conversation is assigned to current user (simplified)
   const isAssignedToMe = (conversation: Conversation) => {
-    return conversation.assignedTo !== null
+    return conversation.assignedTo === user?.id
   }
 
   return (
@@ -668,9 +673,11 @@ export function AgentInboxPage() {
                         className="button button-secondary"
                         type="button"
                         onClick={() => {
-                          updateConversation({ assignedTo: null })
+                          updateConversation({
+                            assignedTo: selectedConversation.assignedTo ? null : 'me'
+                          })
                         }}
-                        disabled={!selectedConversation.assignedTo}
+                        disabled={!canManageConversations}
                       >
                         {selectedConversation.assignedTo ? 'Unassign' : 'Assign to Me'}
                       </button>
@@ -788,13 +795,13 @@ export function AgentInboxPage() {
                   placeholder={selectedConversation.status === 'closed' ? 'This conversation is closed' : 'Write a reply…'}
                   rows={3}
                   maxLength={20000}
-                  disabled={selectedConversation.status === 'closed' || sendingMessage || !selectedConversation}
+                  disabled={!canManageConversations || selectedConversation.status !== 'pending' || selectedConversation.assignedTo !== user?.id || sendingMessage}
                   aria-label="Agent reply composer"
                 />
                 <button
                   className="button button-primary composer-submit"
                   type="submit"
-                  disabled={sendingMessage || !composerContent.trim() || selectedConversation?.status === 'closed' || !selectedConversation}
+                  disabled={sendingMessage || !composerContent.trim() || !canManageConversations || selectedConversation.status !== 'pending' || selectedConversation.assignedTo !== user?.id}
                 >
                   {sendingMessage ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}
                   {sendingMessage ? 'Sending…' : 'Send reply'}

@@ -1,0 +1,60 @@
+# Private local staging only; never expose this stack to the Internet.
+services:
+  web:
+    build: ./web
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+  api:
+    build: ./api
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      MONGODB_URI: ${MONGODB_URI:?Set an Atlas connection string in .env.staging}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set a random secret in .env.staging}
+      FRONTEND_ORIGIN: http://localhost:8080
+      COOKIE_SECURE: "false"
+      COOKIE_SAME_SITE: lax
+      AI_SERVICE_URL: http://ai-service:8000
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen2.5:1.5b-instruct
+    volumes:
+      - knowledge_data:/app/storage/knowledge
+    depends_on:
+      ai-service:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  ai-service:
+    build: ./ai-service
+    volumes:
+      - embedding_cache:/home/copilot/.cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - ollama_models:/root/.ollama
+  ollama-init:
+    image: ollama/ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["i=0; until ollama list >/dev/null 2>&1; do i=$$((i+1)); if [ $$i -ge 60 ]; then exit 1; fi; sleep 2; done; ollama pull qwen2.5:1.5b-instruct"]
+    depends_on:
+      - ollama
+volumes:
+  knowledge_data:
+  embedding_cache:
+  ollama_models:

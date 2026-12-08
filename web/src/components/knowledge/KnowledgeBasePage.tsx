@@ -92,6 +92,7 @@ export function KnowledgeBasePage() {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [processingId, setProcessingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [search, setSearch] = useState('')
@@ -222,6 +223,28 @@ export function KnowledgeBasePage() {
     event.preventDefault()
     setDragActive(false)
     void uploadFile(event.dataTransfer.files?.[0])
+  }
+
+  const processDocument = async (document: KnowledgeDocument) => {
+    if (!canUpload || !workspaceId || processingId) return
+
+    setProcessingId(document.id)
+    setError('')
+    setNotice('')
+
+    try {
+      await apiRequest(
+        `/workspaces/${workspaceId}/knowledge-documents/${document.id}/process`,
+        { method: 'POST' },
+      )
+      await loadDocuments()
+      setNotice(`${document.originalName} is ready for AI.`)
+    } catch (cause) {
+      await loadDocuments()
+      setError(cause instanceof Error ? cause.message : 'Document processing failed.')
+    } finally {
+      setProcessingId(null)
+    }
   }
 
   const deleteDocument = async (document: KnowledgeDocument) => {
@@ -411,7 +434,22 @@ export function KnowledgeBasePage() {
                       <td className="kb-secondary-cell">{formatBytes(document.fileSize)}</td>
                       <td className="kb-secondary-cell">{formatDate(document.createdAt)}</td>
                       <td><span className={`kb-status kb-status-${document.status}`}><i />{statusLabel(document.status)}</span></td>
-                      <td className="kb-action-cell">{canDelete && <button type="button" className="kb-delete-button" onClick={() => void deleteDocument(document)} disabled={deletingId === document.id} aria-label={`Delete ${document.originalName}`} title="Delete document">{deletingId === document.id ? <LoaderCircle size={16} className="kb-spin" /> : <Trash2 size={16} />}</button>}</td>
+                      <td className="kb-action-cell">
+                        {canUpload && ['uploaded', 'failed'].includes(document.status) && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            onClick={() => void processDocument(document)}
+                            disabled={processingId !== null || deletingId !== null}
+                          >
+                            {processingId === document.id
+                              ? 'Processing...'
+                              : document.status === 'failed'
+                                ? 'Retry'
+                                : 'Process'}
+                          </button>
+                        )}
+                        {canDelete && <button type="button" className="kb-delete-button" onClick={() => void deleteDocument(document)} disabled={deletingId === document.id || processingId !== null || document.status === 'processing'} aria-label={`Delete ${document.originalName}`} title="Delete document">{deletingId === document.id ? <LoaderCircle size={16} className="kb-spin" /> : <Trash2 size={16} />}</button>}</td>
                     </tr>
                   )
                 })}

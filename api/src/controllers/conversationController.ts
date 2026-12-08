@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Conversation, conversationStatuses } from '../models/Conversation.js'
 import { Message } from '../models/Message.js'
 import { Customer } from '../models/Customer.js'
+import { Membership } from '../models/Membership.js'
 import { AIConfig } from '../models/AIConfig.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
@@ -27,6 +28,7 @@ export const createConversationSchema = z.object({
 
 export const sendConversationMessageSchema = z.object({
   content: z.string().trim().min(1).max(20_000),
+  senderType: z.enum(['customer', 'agent']).default('customer'),
 })
 
 const historyQuerySchema = z.object({
@@ -58,6 +60,41 @@ function requireConversationId(request: Request) {
   return conversationId
 }
 
+async function withCustomers<T extends { customerId: unknown }>(
+  workspaceId: string,
+  conversations: T[],
+) {
+  const ids = [...new Set(
+    conversations.map((item) => String(item.customerId))
+      .filter((id) => mongoose.isValidObjectId(id))
+  )]
+
+  const customers = await Customer.find({
+    workspaceId,
+    _id: { $in: ids },
+  }).select('displayName email externalId').lean()
+
+  const customerMap = new Map(
+    customers.map((customer) => [
+      String(customer._id),
+      {
+        displayName: customer.displayName,
+        email: customer.email ?? null,
+        externalId: customer.externalId ?? null,
+      },
+    ])
+  )
+
+  return conversations.map((conversation) => ({
+    ...conversation,
+    customer: customerMap.get(String(conversation.customerId)) ?? {
+      displayName: 'Unknown customer',
+      email: null,
+      externalId: null,
+    },
+  }))
+}
+
 export const listConversations = asyncHandler(async (request: Request, response: Response) => {
   const workspace = requireWorkspace(request)
   const { page, limit, status } = listQuerySchema.parse(request.query)
@@ -69,10 +106,93 @@ export const listConversations = asyncHandler(async (request: Request, response:
   ])
 
   response.json({
-    conversations,
+    conversations: await withCustomers(
+      workspace.id, conversations
+    ),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   })
 })
+
+async function generateConversationReply(
+  workspaceId: string,
+  conversationId: string,
+  content: string,
+  conversation: { status: string; assignedTo?: unknown },
+) {
+  // Generate AI response if conversation is open and not assigned to a human agent
+  let aiMessage: import('../models/Message.js').MessageDocument | null = null
+
+  if (conversation.status === 'open' && !conversation.assignedTo) {
+    try {
+      // Fetch AI config for this workspace
+      const aiConfig = await AIConfig.findOne({ workspaceId: workspaceId }).lean()
+
+      // Fetch recent conversation history for context
+      const historyMessages = await Message.find({
+        conversationId,
+        workspaceId: workspaceId,
+      })
+        .sort({ createdAt: -1 })
+        .limit(aiConfig?.maxConversationHistory || 5)
+        .lean()
+
+      const conversationHistory = historyMessages
+        .reverse()
+        .map((msg) => ({
+          senderType: msg.senderType,
+          content: msg.content,
+          createdAt: msg.createdAt.toISOString(),
+        }))
+
+      const ragResult = await generateRagAnswer(workspaceId, content, 5, {
+        conversationHistory,
+        aiConfig: {
+          customInstructions: aiConfig?.customInstructions,
+          tone: aiConfig?.tone,
+          responseLength: aiConfig?.responseLength,
+          includeSources: aiConfig?.includeSources,
+          maxSources: aiConfig?.maxSources,
+          fallbackMessage: aiConfig?.fallbackMessage,
+        },
+      })
+
+      // Convert RAG citations to the format expected by Message model
+      const citationsForStorage = ragResult.grounded
+        ? ragResult.citations.map((c) => ({
+            citationId: c.citationId,
+            id: c.id,
+            documentId: c.documentId,
+            chunkIndex: c.chunkIndex,
+            sourceName: c.sourceName,
+            mimeType: c.mimeType,
+            pageCount: c.pageCount,
+            score: c.score,
+            excerpt: c.excerpt,
+          }))
+        : []
+
+      aiMessage = await Message.create({
+        workspaceId: workspaceId,
+        conversationId,
+        senderType: 'assistant',
+        senderId: null,
+        content: ragResult.answer,
+        citations: citationsForStorage,
+      })
+
+      await Conversation.findOneAndUpdate(
+        { _id: conversationId, workspaceId: workspaceId, status: { $ne: 'closed' } },
+        { $set: { lastMessageAt: aiMessage.createdAt }, $inc: { messageCount: 1 } },
+        { new: true },
+      ).catch(() => undefined)
+    } catch (error) {
+      // Log but don't fail the customer message if AI generation fails
+      console.error('AI response generation failed:', error)
+    }
+  }
+
+  return aiMessage
+}
 
 export const createConversation = asyncHandler(async (request: Request, response: Response) => {
   const workspace = requireWorkspace(request)
@@ -83,13 +203,36 @@ export const createConversation = asyncHandler(async (request: Request, response
   const input = createConversationSchema.parse(request.body)
 
   // Find or create customer
-  let customer = await Customer.findOne({
-    workspaceId: workspace.id,
-    $or: [
-      { email: input.customer.email },
-      { externalId: input.customer.externalId },
-    ].filter(Boolean),
-  })
+  const identityEmail = input.customer.email?.trim().toLowerCase()
+  const identityExternalId = input.customer.externalId?.trim()
+
+  const emailMatch = identityEmail
+    ? await Customer.findOne({
+        workspaceId: workspace.id,
+        email: identityEmail,
+      })
+    : null
+
+  const externalIdMatch = identityExternalId
+    ? await Customer.findOne({
+        workspaceId: workspace.id,
+        externalId: identityExternalId,
+      })
+    : null
+
+  if (
+    emailMatch &&
+    externalIdMatch &&
+    !emailMatch._id.equals(externalIdMatch._id)
+  ) {
+    throw new AppError(
+      'Customer identifiers match different records.',
+      409,
+      'CUSTOMER_IDENTITY_CONFLICT',
+    )
+  }
+
+  let customer = emailMatch ?? externalIdMatch
 
   if (!customer) {
     customer = await Customer.create({
@@ -133,11 +276,28 @@ export const createConversation = asyncHandler(async (request: Request, response
     conversation.lastMessageAt = savedMessage.createdAt
     await conversation.save()
 
+    const aiMessage = await generateConversationReply(
+      workspace.id,
+      String(conversation._id),
+      input.initialMessage,
+      conversation,
+    )
+
+    if (aiMessage) {
+      conversation.messageCount += 1
+      conversation.lastMessageAt = aiMessage.createdAt
+    }
+
+
     response.status(201).json({
       message: 'Conversation created successfully',
-      conversation,
+      conversation: (await withCustomers(
+        workspace.id, [conversation.toObject()]
+      ))[0],
       customer,
-      messages: [savedMessage],
+      messages: aiMessage
+        ? [savedMessage, aiMessage]
+        : [savedMessage],
     })
   } catch (error) {
     if (savedMessageId) {
@@ -177,7 +337,9 @@ export const getConversation = asyncHandler(async (request: Request, response: R
   ])
 
   response.json({
-    conversation,
+    conversation: (await withCustomers(
+      workspace.id, [conversation]
+    ))[0],
     messages: messages.reverse(),
     pagination: { limit, total: totalMessages, hasMore: totalMessages > messages.length },
   })
@@ -232,6 +394,18 @@ export const updateConversation = asyncHandler(async (request: Request, response
 
   if (!conversation) {
     throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND')
+  }
+
+  if (
+    workspace.role === 'agent' &&
+    conversation.assignedTo &&
+    String(conversation.assignedTo) !== request.authUser.id
+  ) {
+    throw new AppError(
+      'Conversation is assigned to another agent.',
+      403,
+      'ASSIGNMENT_FORBIDDEN',
+    )
   }
 
   const updates: Record<string, unknown> = {}
@@ -295,10 +469,49 @@ export const updateConversation = asyncHandler(async (request: Request, response
       }
       updates.assignedTo = null
     } else {
-      if (!mongoose.isValidObjectId(input.assignedTo)) {
+      const requestedAgentId = input.assignedTo === 'me'
+        ? request.authUser.id
+        : input.assignedTo
+
+      if (!mongoose.isValidObjectId(requestedAgentId)) {
         throw new AppError('Invalid agent identifier', 400, 'INVALID_AGENT_ID')
       }
-      const agentId = new mongoose.Types.ObjectId(input.assignedTo)
+
+      const agentId = new mongoose.Types.ObjectId(requestedAgentId)
+
+      const membership = await Membership.findOne({
+        workspaceId: workspace.id,
+        userId: agentId,
+        status: 'active',
+        role: { $in: ['owner', 'admin', 'agent'] },
+      })
+
+      if (!membership) {
+        throw new AppError(
+          'Agent is not an active support member of this workspace.',
+          403,
+          'INVALID_AGENT_MEMBERSHIP',
+        )
+      }
+
+      if (
+        workspace.role === 'agent' &&
+        String(agentId) !== request.authUser.id
+      ) {
+        throw new AppError(
+          'Agents can only assign conversations to themselves.',
+          403,
+          'ASSIGNMENT_FORBIDDEN',
+        )
+      }
+
+      if (conversation.status === 'closed' || input.status === 'closed') {
+        throw new AppError(
+          'Cannot assign a closed conversation.',
+          409,
+          'CONVERSATION_CLOSED',
+        )
+      }
       if (!conversation.assignedTo || !conversation.assignedTo.equals(agentId)) {
         updates.assignedTo = agentId
         // If assigning an agent, set status to pending (human handling)
@@ -317,6 +530,12 @@ export const updateConversation = asyncHandler(async (request: Request, response
     }
   }
 
+  if (input.status === 'open') {
+    updates.assignedTo = null
+    updates.closedAt = null
+    updates.status = 'open'
+  }
+
   // Apply updates
   const updatedConversation = await Conversation.findOneAndUpdate(
     { _id: conversationId, workspaceId: workspace.id },
@@ -329,8 +548,11 @@ export const updateConversation = asyncHandler(async (request: Request, response
   }
 
   // Create system messages
+  const savedSystemMessages = systemMessages.length > 0
+    ? await Message.insertMany(systemMessages)
+    : []
+
   if (systemMessages.length > 0) {
-    await Message.insertMany(systemMessages)
 
     await Conversation.findOneAndUpdate(
       { _id: conversationId, workspaceId: workspace.id },
@@ -340,8 +562,10 @@ export const updateConversation = asyncHandler(async (request: Request, response
 
   response.json({
     message: 'Conversation updated successfully',
-    conversation: updatedConversation,
-    systemMessages: systemMessages.length > 0 ? systemMessages : undefined,
+    conversation: (await withCustomers(
+      workspace.id, [updatedConversation.toObject()]
+    ))[0],
+    systemMessages: savedSystemMessages,
   })
 })
 
@@ -353,7 +577,7 @@ export const sendConversationMessage = asyncHandler(async (request: Request, res
   const existing = await Conversation.findOne({
     _id: conversationId,
     workspaceId: workspace.id,
-  }).select('_id status')
+  }).select('_id status assignedTo')
 
   if (!existing) {
     throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND')
@@ -362,11 +586,31 @@ export const sendConversationMessage = asyncHandler(async (request: Request, res
     throw new AppError('This conversation is closed', 409, 'CONVERSATION_CLOSED')
   }
 
+  if (!request.authUser) {
+    throw new AppError('Authentication required', 401)
+  }
+
+  if (
+    input.senderType === 'agent' &&
+    (
+      existing.status !== 'pending' ||
+      String(existing.assignedTo) !== request.authUser.id
+    )
+  ) {
+    throw new AppError(
+      'Assign this conversation to yourself before replying.',
+      403,
+      'AGENT_REPLY_FORBIDDEN',
+    )
+  }
+
   const savedMessage = await Message.create({
     workspaceId: workspace.id,
     conversationId,
-    senderType: 'customer',
-    senderId: null,
+    senderType: input.senderType,
+    senderId: input.senderType === 'agent'
+      ? request.authUser.id
+      : null,
     content: input.content,
     citations: [],
   })
@@ -382,81 +626,20 @@ export const sendConversationMessage = asyncHandler(async (request: Request, res
     throw new AppError('This conversation is no longer available', 409, 'CONVERSATION_UNAVAILABLE')
   }
 
-  // Generate AI response if conversation is open and not assigned to a human agent
-  let aiMessage: import('../models/Message.js').MessageDocument | null = null
-
-  if (conversation.status === 'open' && !conversation.assignedTo) {
-    try {
-      // Fetch AI config for this workspace
-      const aiConfig = await AIConfig.findOne({ workspaceId: workspace.id }).lean()
-
-      // Fetch recent conversation history for context
-      const historyMessages = await Message.find({
+  const aiMessage = input.senderType === 'customer'
+    ? await generateConversationReply(
+        workspace.id,
         conversationId,
-        workspaceId: workspace.id,
-      })
-        .sort({ createdAt: -1 })
-        .limit(aiConfig?.maxConversationHistory || 5)
-        .lean()
-
-      const conversationHistory = historyMessages
-        .reverse()
-        .map((msg) => ({
-          senderType: msg.senderType,
-          content: msg.content,
-          createdAt: msg.createdAt.toISOString(),
-        }))
-
-      const ragResult = await generateRagAnswer(workspace.id.toString(), input.content, 5, {
-        conversationHistory,
-        aiConfig: {
-          customInstructions: aiConfig?.customInstructions,
-          tone: aiConfig?.tone,
-          responseLength: aiConfig?.responseLength,
-          includeSources: aiConfig?.includeSources,
-          maxSources: aiConfig?.maxSources,
-          fallbackMessage: aiConfig?.fallbackMessage,
-        },
-      })
-
-      // Convert RAG citations to the format expected by Message model
-      const citationsForStorage = ragResult.grounded
-        ? ragResult.citations.map((c) => ({
-            citationId: c.citationId,
-            id: c.id,
-            documentId: c.documentId,
-            chunkIndex: c.chunkIndex,
-            sourceName: c.sourceName,
-            mimeType: c.mimeType,
-            pageCount: c.pageCount,
-            score: c.score,
-            excerpt: c.excerpt,
-          }))
-        : []
-
-      aiMessage = await Message.create({
-        workspaceId: workspace.id,
-        conversationId,
-        senderType: 'assistant',
-        senderId: null,
-        content: ragResult.answer,
-        citations: citationsForStorage,
-      })
-
-      await Conversation.findOneAndUpdate(
-        { _id: conversationId, workspaceId: workspace.id, status: { $ne: 'closed' } },
-        { $set: { lastMessageAt: aiMessage.createdAt }, $inc: { messageCount: 1 } },
-        { new: true },
-      ).catch(() => undefined)
-    } catch (error) {
-      // Log but don't fail the customer message if AI generation fails
-      console.error('AI response generation failed:', error)
-    }
-  }
+        input.content,
+        conversation,
+      )
+    : null
 
   response.status(201).json({
     message: 'Message sent successfully',
-    conversation,
+    conversation: (await withCustomers(
+      workspace.id, [conversation.toObject()]
+    ))[0],
     savedMessage,
     aiMessage: aiMessage ?? undefined,
   })

@@ -245,6 +245,7 @@ export const listWebhookEndpoints = asyncHandler(async (request: Request, respon
   const workspace = requireWorkspace(request)
 
   const webhooks = await WebhookEndpoint.find({ workspaceId: workspace.id })
+    .select('-secret -headers')
     .sort({ createdAt: -1 })
     .lean()
 

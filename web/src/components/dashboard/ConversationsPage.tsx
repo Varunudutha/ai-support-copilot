@@ -707,15 +707,17 @@ export function ConversationsPage() {
                       )}
                     </div>
 
-                    {/* Assign agent (placeholder for now) */}
-                    {selectedConversation.status === 'pending' && (
+                    {/* Assign or unassign support agent */}
+                    {selectedConversation.status !== 'closed' && (
                       <button
                         className="button button-secondary"
                         type="button"
                         onClick={() => {
-                          updateConversation({ assignedTo: null })
+                          updateConversation({
+                            assignedTo: selectedConversation.assignedTo ? null : 'me'
+                          })
                         }}
-                        disabled={!selectedConversation.assignedTo}
+                        disabled={!canCreateConversation}
                       >
                         {selectedConversation.assignedTo ? 'Unassign Agent' : 'Assign to Me'}
                       </button>
