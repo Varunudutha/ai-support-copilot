@@ -9,12 +9,9 @@ import {
   BookOpen,
   Bot,
   Building2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  Command,
-  FileText,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -37,6 +34,8 @@ import { ConversationsPage } from './components/dashboard/ConversationsPage'
 import { AgentInboxPage } from './components/dashboard/AgentInboxPage'
 import { WidgetConfigPage } from './components/dashboard/WidgetConfigPage'
 import { CustomerPage } from './components/dashboard/CustomerPage'
+import { HelpCenterPage } from './components/dashboard/HelpCenterPage'
+import { PageErrorBoundary } from './components/dashboard/PageErrorBoundary'
 import { SupportTicketsPage } from './components/dashboard/SupportTicketsPage'
 import { TeamMembersPage } from './components/dashboard/TeamMembersPage'
 import { WorkspaceSettingsPage } from './components/dashboard/WorkspaceSettingsPage'
@@ -79,19 +78,6 @@ const workspaceNav: NavItem[] = [
   { label: 'Settings', icon: Settings2 },
 ]
 
-const pageDescriptions: Record<string, string> = {
-  Conversations: 'Review customer conversations, follow up on escalations, and keep every customer moving forward.',
-  Customers: 'Manage your customer contacts, view conversation history, and track customer engagement.',
-  'Agent inbox': 'Manage assigned conversations, reply to customers, and coordinate with your team.',
-  Widget: 'Configure the embeddable chat widget for your website, customize appearance, and manage allowed origins.',
-  'Knowledge base': 'Bring your business knowledge together so your AI assistant can answer with confidence and citations.',
-  'AI assistant': 'Shape your copilot\'s personality, response rules, and approved support actions.',
-  'Support tickets': 'Keep track of requests that need a human touch, from first response to resolution.',
-  'Team members': 'Invite teammates and decide who can manage your workspace and customer support.',
-  Analytics: 'Understand support volume, customer satisfaction, and how your AI assistant is performing.',
-  Settings: 'Manage your workspace profile, preferences, and integrations.',
-}
-
 function Sidebar({ activePage, onNavigate, open, onClose, workspaceName, plan, fullName, email, initials, onLogout, memberships, activeWorkspaceId, onWorkspaceChange }: {
   activePage: string
   onNavigate: (page: string) => void
@@ -113,6 +99,7 @@ function Sidebar({ activePage, onNavigate, open, onClose, workspaceName, plan, f
       <button
         key={item.label}
         className={`nav-item ${activePage === item.label ? 'nav-item-active' : ''}`}
+        aria-current={activePage === item.label ? 'page' : undefined}
         onClick={() => { onNavigate(item.label); onClose() }}
       >
         <Icon size={18} strokeWidth={1.8} />
@@ -134,12 +121,9 @@ function Sidebar({ activePage, onNavigate, open, onClose, workspaceName, plan, f
 
         <div className="workspace-switcher">
           <span className="workspace-avatar"><Building2 size={17} /></span>
-          <span className="workspace-copy"><strong>{workspaceName}</strong><small>{plan.charAt(0).toUpperCase() + plan.slice(1)} workspace</small></span>
           {memberships.length > 1 ? (
-            <select className="workspace-select" aria-label="Switch workspace" value={activeWorkspaceId} onChange={(event) => onWorkspaceChange(event.target.value)}>
-              {memberships.map((membership) => <option key={membership.workspace.id} value={membership.workspace.id}>{membership.workspace.name}</option>)}
-            </select>
-          ) : <ChevronDown size={16} className="workspace-chevron" />}
+            <label className="hc-workspace-choice"><span className="sr-only">Switch workspace</span><select value={activeWorkspaceId} onChange={event=>onWorkspaceChange(event.target.value)}>{memberships.map(m=><option key={m.workspace.id} value={m.workspace.id}>{m.workspace.name}</option>)}</select><small>{plan.charAt(0).toUpperCase()+plan.slice(1)} workspace</small></label>
+          ) : <span className="workspace-copy"><strong title={workspaceName}>{workspaceName}</strong><small>{plan.charAt(0).toUpperCase()+plan.slice(1)} workspace</small></span>}
         </div>
 
         <div className="sidebar-section-label">WORKSPACE</div>
@@ -184,11 +168,10 @@ function Header({ search, setSearch, onMenu, onNotifications, notificationsOpen,
         <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activePage}</strong></div>
       </div>
       <div className="topbar-right">
-        <label className="global-search">
+        {activePage === 'Overview' && <label className="global-search">
           <Search size={16} />
-          <input value={search} onChange={(event: ReactChangeEvent<HTMLInputElement>) => setSearch(event.target.value)} placeholder="Search anything..." aria-label="Search conversations" />
-          <kbd><Command size={11} /> K</kbd>
-        </label>
+          <input value={search} onChange={(event: ReactChangeEvent<HTMLInputElement>) => setSearch(event.target.value)} placeholder="Search recent conversations..." aria-label="Search recent conversations" />
+        </label>}
         <button className="icon-button topbar-help" aria-label="Help center" onClick={onHelp}><CircleHelp size={18} /></button>
         <div className="notification-wrap">
           <button className={`icon-button notification-button ${notificationsOpen ? 'icon-button-selected' : ''}`} onClick={onNotifications} aria-label="Notifications">
@@ -236,25 +219,6 @@ function Header({ search, setSearch, onMenu, onNotifications, notificationsOpen,
   )
 }
 
-function ComingSoonPage({ title, onBack }: { title: string; onBack: () => void }) {
-  const description = pageDescriptions[title] ?? 'Find product guidance and answers to common questions about your workspace.'
-  const Icon = [...primaryNav, ...workspaceNav].find((item) => item.label === title)?.icon ?? FileText
-  return (
-    <div className="coming-soon-wrap">
-      <div className="coming-soon-breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{title}</strong></div>
-      <div className="coming-soon-card">
-        <div className="coming-soon-icon"><Icon size={25} /></div>
-        <span className="coming-soon-tag">ON THE ROADMAP</span>
-        <h1>{title}</h1>
-        <p>{description}</p>
-        <div className="coming-soon-divider" />
-        <div className="coming-soon-status"><span><i /> Foundation in progress</span><span>Milestone 01</span></div>
-        <button className="button button-primary" onClick={onBack}><ChevronLeft size={16} /> Back to overview</button>
-      </div>
-    </div>
-  )
-}
-
 function AppContent() {
   const { user, memberships, activeWorkspace, loading, signOut, setActiveWorkspace } = useAuth()
   const routerNavigate = useRouterNavigate()
@@ -294,10 +258,11 @@ function AppContent() {
 
   return (
     <div className="app-shell">
-      <Sidebar activePage={activePage} onNavigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} workspaceName={workspaceName} plan={workspacePlan} fullName={user.fullName} email={user.email} initials={initials} onLogout={() => { void signOut().then(() => routerNavigate('/login', { replace: true })) }} memberships={memberships} activeWorkspaceId={currentWorkspaceId} onWorkspaceChange={setActiveWorkspace} />
+      <Sidebar activePage={activePage} onNavigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} workspaceName={workspaceName} plan={workspacePlan} fullName={user.fullName} email={user.email} initials={initials} onLogout={() => { void signOut().then(() => routerNavigate('/login', { replace: true })) }} memberships={memberships} activeWorkspaceId={currentWorkspaceId} onWorkspaceChange={(id) => { setSearch(''); setNotificationsOpen(false); setSidebarOpen(false); setActiveWorkspace(id) }} />
       <div className="main-shell">
         <Header search={search} setSearch={setSearch} onMenu={() => setSidebarOpen(true)} onNotifications={() => setNotificationsOpen((value) => !value)} notificationsOpen={notificationsOpen} onHelp={() => navigate('Help center')} activePage={activePage} initials={initials} fullName={user.fullName} email={user.email} onLogout={() => { void signOut().then(() => routerNavigate('/login', { replace: true })) }} />
         <main className="main-content" onClick={() => { if (notificationsOpen) setNotificationsOpen(false) }}>
+          <PageErrorBoundary key={`${currentWorkspaceId}:${activePage}`} onBack={() => navigate('Overview')}>
           {activePage === 'Overview' ? (
             <LiveDashboard key={currentWorkspaceId} range={range} setRange={setRange} search={search} onViewAll={() => navigate('Conversations')} firstName={firstName} />
           ) : activePage === 'Conversations' ? (
@@ -321,12 +286,13 @@ function AppContent() {
           ) : activePage === 'Knowledge base' ? (
             <KnowledgeBasePage />
           ) : (
-            <ComingSoonPage title={activePage} onBack={() => navigate('Overview')} />
+            <HelpCenterPage onNavigate={navigate} />
           )}
-          <footer className="app-footer"><span>© 2026 Copilot Inc.</span><span><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#status">System status <i /></a></span></footer>
+          </PageErrorBoundary>
+          <footer className="app-footer"><span>AI Support Copilot</span><span><button type="button" className="hc-footer-link" onClick={() => navigate('Help center')}>Help &amp; API connectivity</button></span></footer>
         </main>
       </div>
-      <button className="floating-test-button" onClick={() => navigate('AI assistant')}><Sparkles size={16} /> Test assistant</button>
+      {activePage !== 'AI assistant' && <button className="floating-test-button" onClick={() => navigate('AI assistant')}><Sparkles size={16} /> Test assistant</button>}
     </div>
   )
 }
