@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Membership } from '../models/Membership.js'
 import { User } from '../models/User.js'
 import { Conversation } from '../models/Conversation.js'
+import { SupportTicket } from '../models/SupportTicket.js'
 import { canGrantRole, canManageMember } from '../services/teamPolicy.js'
 import { AppError } from '../utils/appError.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
@@ -69,6 +70,9 @@ export const updateTeamMember = asyncHandler(async (request, response) => {
     throw new AppError('Account is not active', 409)
   }
   if (input.status === 'suspended' || input.role === 'viewer') {
+    if (await SupportTicket.exists({ workspaceId: workspace.id, assignedTo: member.userId, status: { $in: ['open', 'in_progress'] } })) {
+      throw new AppError('Reassign or unassign active tickets before removing support access.', 409, 'MEMBER_HAS_TICKETS')
+    }
     if (await Conversation.exists({ workspaceId: workspace.id, assignedTo: member.userId, status: { $ne: 'closed' } })) {
       throw new AppError('Reassign or unassign active conversations before removing support access.', 409, 'MEMBER_HAS_CONVERSATIONS')
     }
