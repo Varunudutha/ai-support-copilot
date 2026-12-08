@@ -37,6 +37,7 @@ import { ConversationsPage } from './components/dashboard/ConversationsPage'
 import { AgentInboxPage } from './components/dashboard/AgentInboxPage'
 import { WidgetConfigPage } from './components/dashboard/WidgetConfigPage'
 import { CustomerPage } from './components/dashboard/CustomerPage'
+import { WorkspaceSettingsPage } from './components/dashboard/WorkspaceSettingsPage'
 import './conversations.css'
 import './customers.css'
 
@@ -299,6 +300,8 @@ function AppContent() {
             <LiveDashboard key={currentWorkspaceId} range={range} setRange={setRange} search={search} onViewAll={() => navigate('Conversations')} firstName={firstName} />
           ) : activePage === 'Conversations' ? (
             <ConversationsPage />
+          ) : activePage === 'Settings' ? (
+            <WorkspaceSettingsPage key={currentWorkspaceId} />
           ) : activePage === 'Customers' ? (
             <CustomerPage />
           ) : activePage === 'Agent inbox' ? (

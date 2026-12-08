@@ -12,11 +12,12 @@ import {
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
 import { createHmac } from 'crypto'
+import { isValidTimezone, notificationPreferencesPatch } from '../services/settingsValidation.js'
 
 const workspaceSettingsSchema = z.object({
   workspaceName: z.string().trim().max(100).optional(),
   workspaceDescription: z.string().trim().max(500).optional(),
-  timezone: z.string().trim().max(50).optional(),
+  timezone: z.string().trim().max(50).refine(isValidTimezone, 'Invalid timezone').optional(),
   language: z.string().trim().max(10).optional(),
   dateFormat: z.string().trim().max(20).optional(),
   timeFormat: z.enum(['12h', '24h']).optional(),
@@ -229,7 +230,7 @@ export const updateWorkspaceSettings = asyncHandler(async (request: Request, res
 
   const settings = await WorkspaceSettings.findOneAndUpdate(
     { workspaceId: workspace.id },
-    { $set: input },
+    { $set: { ...input, updatedAt: new Date() } },
     { new: true, upsert: true, runValidators: true },
   )
 
@@ -237,6 +238,16 @@ export const updateWorkspaceSettings = asyncHandler(async (request: Request, res
     message: 'Workspace settings updated successfully',
     settings,
   })
+})
+
+// Inventory exposes metadata only: never credentials, endpoint URLs or headers.
+export const getSettingsInventory = asyncHandler(async (request: Request, response: Response) => {
+  const workspace = requireWorkspace(request)
+  const [integrations, webhooks] = await Promise.all([
+    Integration.find({ workspaceId: workspace.id }).select('_id name type isActive').sort({ name: 1 }).limit(100).lean(),
+    WebhookEndpoint.find({ workspaceId: workspace.id }).select('_id name isActive events').sort({ name: 1 }).limit(100).lean(),
+  ])
+  response.json({ integrations, webhooks })
 })
 
 // ============ Webhook Endpoints ============
@@ -825,36 +836,11 @@ export const updateUserNotificationPreferences = asyncHandler(async (request: Re
     throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
   }
 
-  const allowedFields = [
-    'emailNewConversation',
-    'emailConversationAssigned',
-    'emailConversationEscalated',
-    'emailConversationResolved',
-    'emailCustomerSatisfaction',
-    'emailAiFeedback',
-    'emailDailyDigest',
-    'emailWeeklyReport',
-    'inAppNewConversation',
-    'inAppConversationAssigned',
-    'inAppConversationEscalated',
-    'inAppConversationResolved',
-    'inAppCustomerSatisfaction',
-    'inAppAiFeedback',
-    'pushNewConversation',
-    'pushConversationAssigned',
-    'pushConversationEscalated',
-  ]
-
-  const updates: Record<string, boolean> = {}
-  for (const field of allowedFields) {
-    if (field in request.body) {
-      updates[field] = request.body[field]
-    }
-  }
+  const updates = notificationPreferencesPatch.parse(request.body)
 
   const prefs = await UserNotificationPreference.findOneAndUpdate(
     { userId: request.authUser.id, workspaceId: workspace.id },
-    { $set: updates },
+    { $set: { ...updates, updatedAt: new Date() } },
     { new: true, upsert: true, runValidators: true },
   )
 

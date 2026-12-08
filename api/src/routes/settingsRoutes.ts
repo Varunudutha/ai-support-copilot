@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import {
   getWorkspaceSettings,
+  getSettingsInventory,
   updateWorkspaceSettings,
   listWebhookEndpoints,
   getWebhookEndpoint,
@@ -36,6 +37,8 @@ router.get('/', getWorkspaceSettings)
 router.get('/settings', getWorkspaceSettings) // legacy compatibility
 router.patch('/', requireWorkspaceRoles('owner', 'admin'), updateWorkspaceSettings)
 router.patch('/settings', requireWorkspaceRoles('owner', 'admin'), updateWorkspaceSettings) // legacy compatibility
+
+router.get('/inventory', requireWorkspaceRoles('owner', 'admin'), getSettingsInventory)
 
 // ============ Webhook Endpoints ============
 router.get('/webhooks', requireWorkspaceRoles('owner', 'admin'), listWebhookEndpoints)
