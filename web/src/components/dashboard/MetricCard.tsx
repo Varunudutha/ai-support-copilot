@@ -4,7 +4,7 @@ import { ArrowDownRight, ArrowUpRight, MoreHorizontal } from 'lucide-react'
 type MetricCardProps = {
   label: string
   value: string
-  change: string
+  change?: string
   comparison: string
   positive?: boolean
   icon: ReactNode
@@ -23,10 +23,10 @@ export function MetricCard({ label, value, change, comparison, positive = true, 
       <p className="metric-label">{label}</p>
       <div className="metric-value-row">
         <strong className="metric-value">{value}</strong>
-        <span className={`metric-change ${positive ? 'change-positive' : 'change-negative'}`}>
+        {change && <span className={`metric-change ${positive ? 'change-positive' : 'change-negative'}`}>
           {positive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
           {change}
-        </span>
+        </span>}
       </div>
       <p className="metric-comparison">{comparison}</p>
     </article>

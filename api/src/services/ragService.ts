@@ -26,10 +26,11 @@ export async function generateRagAnswer(
   limit = 5,
   options?: {
     conversationHistory?: ConversationMessage[]
-    aiConfig?: { customInstructions?: string; tone?: string; responseLength?: string; includeSources?: boolean; maxSources?: number; fallbackMessage?: string; maxConversationHistory?: number }
+    aiConfig?: { customInstructions?: string; tone?: string; responseLength?: string; language?: string; includeSources?: boolean; maxSources?: number; fallbackMessage?: string; maxConversationHistory?: number }
   }
 ): Promise<RagAnswer> {
-  const retrievedChunks = await searchKnowledgeChunks(workspaceId, question, limit)
+  const sourceLimit = Math.max(1, Math.min(10, limit, options?.aiConfig?.maxSources ?? 10))
+  const retrievedChunks = await searchKnowledgeChunks(workspaceId, question, sourceLimit)
   const ragContext = buildRagContext(retrievedChunks)
 
   if (ragContext.sources.length === 0) {
@@ -54,18 +55,12 @@ export async function generateRagAnswer(
     conversationContext = `\n\nConversation history:\n${history}\n`
   }
 
-  // Build custom instructions
-  let customInstructions = ''
-  if (options?.aiConfig?.customInstructions) {
-    customInstructions = `\n\nCustom instructions:\n${options.aiConfig.customInstructions}\n`
-  }
-
   const ragContextWithHistory = {
     ...ragContext,
-    context: ragContext.context + conversationContext + customInstructions,
+    context: ragContext.context + conversationContext,
   }
 
-  const generated = await generateOllamaAnswer(question, ragContextWithHistory)
+  const generated = await generateOllamaAnswer(question, ragContextWithHistory, options?.aiConfig)
   const citations = buildRagCitations(generated.citationIds, ragContext.sources)
 
   // A model response without a verifiable source is never returned as fact.

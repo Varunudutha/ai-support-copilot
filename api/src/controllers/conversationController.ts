@@ -133,7 +133,7 @@ async function generateConversationReply(
         workspaceId: workspaceId,
       })
         .sort({ createdAt: -1 })
-        .limit(aiConfig?.maxConversationHistory || 5)
+        .limit(Math.max(1, aiConfig?.maxConversationHistory ?? 5))
         .lean()
 
       const conversationHistory = historyMessages
@@ -144,12 +144,14 @@ async function generateConversationReply(
           createdAt: msg.createdAt.toISOString(),
         }))
 
-      const ragResult = await generateRagAnswer(workspaceId, content, 5, {
+      const ragResult = await generateRagAnswer(workspaceId, content, aiConfig?.maxSources ?? 5, {
         conversationHistory,
         aiConfig: {
           customInstructions: aiConfig?.customInstructions,
           tone: aiConfig?.tone,
           responseLength: aiConfig?.responseLength,
+          language: aiConfig?.language,
+          maxConversationHistory: aiConfig?.maxConversationHistory,
           includeSources: aiConfig?.includeSources,
           maxSources: aiConfig?.maxSources,
           fallbackMessage: aiConfig?.fallbackMessage,

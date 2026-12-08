@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
 import { generateRagAnswer } from '../services/ragService.js'
+import { AIConfig } from '../models/AIConfig.js'
 
 const answerSchema = z.object({
   question: z.string().trim().min(3).max(2_000),
@@ -18,10 +19,12 @@ export const answerKnowledgeQuestion = asyncHandler(async (
   }
 
   const input = answerSchema.parse(request.body)
+  const aiConfig = await AIConfig.findOne({ workspaceId: request.workspace.id }).lean()
   const result = await generateRagAnswer(
     request.workspace.id,
     input.question,
     input.limit,
+    { aiConfig: aiConfig ?? undefined },
   )
 
   response.json({

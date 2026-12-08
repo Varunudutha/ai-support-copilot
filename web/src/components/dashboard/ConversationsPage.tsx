@@ -708,7 +708,7 @@ export function ConversationsPage() {
                     </div>
 
                     {/* Assign or unassign support agent */}
-                    {selectedConversation.status !== 'closed' && (
+                    
                       <button
                         className="button button-secondary"
                         type="button"
@@ -721,7 +721,6 @@ export function ConversationsPage() {
                       >
                         {selectedConversation.assignedTo ? 'Unassign Agent' : 'Assign to Me'}
                       </button>
-                    )}
                   </>
                 )}
               </div>

@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { Customer } from '../models/Customer.js'
 import { Conversation } from '../models/Conversation.js'
+import { SupportTicket } from '../models/SupportTicket.js'
 import { Message } from '../models/Message.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
@@ -237,6 +238,10 @@ export const deleteCustomer = asyncHandler(async (request: Request, response: Re
 
   if (!customer) {
     throw new AppError('Customer not found', 404, 'CUSTOMER_NOT_FOUND')
+  }
+
+  if (await SupportTicket.exists({ workspaceId: workspace.id, customerId: customer._id })) {
+    throw new AppError('Cannot delete customer with existing support tickets.', 409, 'CUSTOMER_HAS_TICKETS')
   }
 
   // Check if customer has conversations

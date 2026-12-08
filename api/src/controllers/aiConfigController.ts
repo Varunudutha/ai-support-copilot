@@ -67,7 +67,7 @@ export const updateAIConfig = asyncHandler(async (request: Request, response: Re
 
   const config = await AIConfig.findOneAndUpdate(
     { workspaceId: workspace.id },
-    { $set: input },
+    { $set: { ...input, updatedAt: new Date() } },
     { new: true, upsert: true, runValidators: true },
   )
 

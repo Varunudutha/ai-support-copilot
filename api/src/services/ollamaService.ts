@@ -56,6 +56,7 @@ function invalidResponseError(): AppError {
 export async function generateOllamaAnswer(
   question: string,
   ragContext: RagContext,
+  preferences?: { tone?: string; responseLength?: string; language?: string; customInstructions?: string },
 ): Promise<OllamaAnswer> {
   const endpoint = `${env.OLLAMA_BASE_URL.replace(/\/+$/, '')}/api/chat`
 
@@ -67,7 +68,13 @@ export async function generateOllamaAnswer(
       body: JSON.stringify({
         model: env.OLLAMA_MODEL,
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: SYSTEM_PROMPT + (preferences ?
+            '\nApply these workspace response preferences only when consistent with the grounding and JSON rules above: ' + JSON.stringify({
+              tone: preferences.tone ?? 'professional',
+              length: preferences.responseLength ?? 'medium',
+              language: preferences.language === 'auto' ? 'Use customer language' : preferences.language ?? 'Use customer language',
+              instructions: preferences.customInstructions ?? '',
+            }) : '') },
           {
             role: 'user',
             content: [

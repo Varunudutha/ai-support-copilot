@@ -1,4 +1,6 @@
 import { Router } from 'express'
+import { getLiveAnalytics } from '../controllers/liveAnalyticsController.js'
+import { getLiveDashboard } from '../controllers/dashboardController.js'
 import {
   getOverviewMetrics,
   getConversationTrends,
@@ -14,6 +16,8 @@ import { requireWorkspaceAccess } from '../middleware/workspaceAccess.js'
 const router = Router({ mergeParams: true })
 
 router.use(requireAuth, requireWorkspaceAccess)
+router.get('/dashboard', getLiveDashboard)
+router.get('/live-report', getLiveAnalytics)
 router.get('/overview', getOverviewMetrics)
 router.get('/trends', getConversationTrends)
 router.get('/agents', getAgentPerformance)

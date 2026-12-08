@@ -137,13 +137,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await acceptTokenAndLoadProfile(data.accessToken)
   }, [acceptTokenAndLoadProfile])
 
+  const effectiveWorkspaceId = memberships.find(m => m.workspace.id === activeWorkspaceId)?.workspace.id ?? memberships[0]?.workspace.id ?? null
+
   const apiRequest = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const perform = (token: string | null) => {
       const headers = new Headers(init.headers)
       const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData
       if (init.body && !headers.has('Content-Type') && !isFormData) headers.set('Content-Type', 'application/json')
       if (token) headers.set('Authorization', `Bearer ${token}`)
-      if (activeWorkspaceId) headers.set('X-Workspace-Id', activeWorkspaceId)
+      if (effectiveWorkspaceId && path.startsWith('/workspaces/')) headers.set('X-Workspace-Id', effectiveWorkspaceId)
       return fetch(`/api${path}`, { ...init, headers, credentials: 'include' })
     }
 
@@ -160,7 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     return readJson<T>(response)
-  }, [accessToken, activeWorkspaceId, refreshAccessToken])
+  }, [accessToken, effectiveWorkspaceId, refreshAccessToken])
 
   const signOut = useCallback(async () => {
     // Clear the client session immediately so a slow or unavailable API cannot
