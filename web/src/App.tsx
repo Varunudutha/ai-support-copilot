@@ -1,17 +1,14 @@
-import { useMemo, useState, type ChangeEvent as ReactChangeEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useState, type ChangeEvent as ReactChangeEvent } from 'react'
 import { Navigate, useLocation, useNavigate as useRouterNavigate } from 'react-router-dom'
 import { useAuth, type WorkspaceMembership } from './auth/AuthContext'
 import { LoginPage, RegisterPage, WorkspaceOnboardingPage } from './components/auth/AuthPages'
 import {
   Activity,
-  ArrowDownUp,
-  ArrowRight,
   ArrowUpRight,
   Bell,
   BookOpen,
   Bot,
   Building2,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,8 +20,6 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
-  MoreHorizontal,
-  Plus,
   Search,
   Settings2,
   ShieldCheck,
@@ -32,14 +27,9 @@ import {
   Ticket,
   User,
   Users,
-  X,
-  Zap,
 } from 'lucide-react'
-import { ConversationChart } from './components/dashboard/ConversationChart'
-import { ConversationTable } from './components/dashboard/ConversationTable'
-import { MetricCard } from './components/dashboard/MetricCard'
-import { AgentHealthPanel, ResolutionPanel } from './components/dashboard/ResolutionPanel'
-import { conversations, type ChartRange } from './data/dashboard'
+import { LiveDashboard } from './components/dashboard/LiveDashboard'
+import type { ChartRange } from './data/dashboard'
 import { KnowledgeBasePage } from './components/knowledge/KnowledgeBasePage'
 import { ConversationsPage } from './components/dashboard/ConversationsPage'
 import { AgentInboxPage } from './components/dashboard/AgentInboxPage'
@@ -69,12 +59,12 @@ const pathPages = Object.fromEntries(Object.entries(pagePaths).map(([page, path]
 
 const primaryNav: NavItem[] = [
   { label: 'Overview', icon: LayoutDashboard },
-  { label: 'Conversations', icon: MessageSquareText, badge: '12' },
-  { label: 'Customers', icon: User, badge: '5' },
-  { label: 'Agent inbox', icon: ShieldCheck, badge: '3' },
+  { label: 'Conversations', icon: MessageSquareText },
+  { label: 'Customers', icon: User },
+  { label: 'Agent inbox', icon: ShieldCheck },
   { label: 'Knowledge base', icon: BookOpen },
   { label: 'AI assistant', icon: Bot },
-  { label: 'Support tickets', icon: Ticket, badge: '4' },
+  { label: 'Support tickets', icon: Ticket },
 ]
 
 const workspaceNav: NavItem[] = [
@@ -154,12 +144,7 @@ function Sidebar({ activePage, onNavigate, open, onClose, workspaceName, plan, f
         <nav className="sidebar-nav" aria-label="Workspace management">{renderNav(workspaceNav)}</nav>
 
         <div className="sidebar-bottom">
-          <div className="plan-card">
-            <div className="plan-card-heading"><span><Zap size={14} /> {plan.charAt(0).toUpperCase() + plan.slice(1)} plan</span><span>72%</span></div>
-            <div className="usage-track"><span /></div>
-            <p>7,200 of 10,000 AI messages used</p>
-            <button onClick={() => onNavigate('Settings')}>Explore plans <ArrowUpRight size={13} /></button>
-          </div>
+          <div className="plan-card"><div className="plan-card-heading"><span>{plan.charAt(0).toUpperCase() + plan.slice(1)} plan</span></div><p>Usage limits are not tracked yet.</p><button onClick={() => onNavigate('Settings')}>Settings <ArrowUpRight size={13} /></button></div>
           <button className="help-link" onClick={() => onNavigate('Help center')}><LifeBuoy size={17} /> Help & support <ArrowUpRight size={13} /></button>
           <div className="sidebar-user">
             <div className="user-avatar">{initials}</div>
@@ -202,14 +187,12 @@ function Header({ search, setSearch, onMenu, onNotifications, notificationsOpen,
         <button className="icon-button topbar-help" aria-label="Help center" onClick={onHelp}><CircleHelp size={18} /></button>
         <div className="notification-wrap">
           <button className={`icon-button notification-button ${notificationsOpen ? 'icon-button-selected' : ''}`} onClick={onNotifications} aria-label="Notifications">
-            <Bell size={18} /><i />
+            <Bell size={18} />
           </button>
           {notificationsOpen && (
             <div className="notification-popover">
-              <div className="popover-heading"><strong>Notifications</strong><span className="new-dot-label">2 new</span></div>
-              <div className="notification-item"><span className="notification-icon notification-blue"><MessageSquareText size={15} /></span><div><strong>New conversation escalated</strong><p>Phoenix Baker needs help with billing.</p><small>8 minutes ago</small></div></div>
-              <div className="notification-item"><span className="notification-icon notification-green"><Check size={15} /></span><div><strong>Knowledge base synced</strong><p>All 24 sources are up to date.</p><small>1 hour ago</small></div></div>
-              <button className="popover-footer">View notification history <ArrowRight size={14} /></button>
+              <div className="popover-heading"><strong>Notifications</strong></div>
+              <p style={{ padding: 16 }}>Notification history is not connected yet.</p>
             </div>
           )}
         </div>
@@ -248,91 +231,6 @@ function Header({ search, setSearch, onMenu, onNotifications, notificationsOpen,
   )
 }
 
-function TopicsPanel({ onViewAll }: { onViewAll: () => void }) {
-  const topics = [
-    { name: 'Orders & delivery', count: '1,284', percent: 82, tone: 'topic-indigo' },
-    { name: 'Billing & payments', count: '946', percent: 64, tone: 'topic-blue' },
-    { name: 'Returns & refunds', count: '728', percent: 48, tone: 'topic-violet' },
-    { name: 'Product questions', count: '512', percent: 34, tone: 'topic-teal' },
-  ]
-  return (
-    <section className="panel topics-panel">
-      <div className="panel-heading">
-        <div><h2>Top conversation topics</h2><p>What customers ask about most.</p></div>
-        <span className="icon-button subtle-button" aria-hidden="true"><MoreHorizontal size={18} /></span>
-      </div>
-      <div className="topic-list">
-        {topics.map((topic) => (
-          <div className="topic-row" key={topic.name}>
-            <div className="topic-meta"><strong>{topic.name}</strong><span>{topic.count}</span></div>
-            <div className="topic-track"><span className={topic.tone} style={{ width: `${topic.percent}%` }} /></div>
-          </div>
-        ))}
-      </div>
-      <button className="topic-footer" onClick={onViewAll}>Explore conversation insights <ArrowRight size={14} /></button>
-    </section>
-  )
-}
-
-function TestAssistantModal({ onClose, workspaceName }: { onClose: () => void; workspaceName: string }) {
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event: ReactMouseEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-title">
-        <div className="preview-modal-header"><div className="preview-bot-icon"><Bot size={19} /></div><div><strong id="preview-title">Preview your assistant</strong><p>{workspaceName} · Demo conversation</p></div><button className="icon-button" onClick={onClose} aria-label="Close preview"><X size={19} /></button></div>
-        <div className="preview-chat">
-          <div className="preview-date">TODAY</div>
-          <div className="preview-message assistant-message"><span className="mini-bot"><Sparkles size={13} /></span><div><strong>{workspaceName} Assistant</strong><p>Hi there! 👋 I'm your {workspaceName} assistant. How can I help you today?</p><small>Just now</small></div></div>
-          <div className="preview-message customer-message"><div><p>What are your customer support hours?</p><small>Just now</small></div><span className="mini-customer">OR</span></div>
-          <div className="preview-message assistant-message"><span className="mini-bot"><Sparkles size={13} /></span><div><strong>{workspaceName} Assistant</strong><p>I'd be happy to help! This is a visual preview. Once the knowledge base is connected, I'll answer using your business documents and include source references.</p><small>Just now</small></div></div>
-        </div>
-        <div className="preview-note"><Sparkles size={15} /> Preview uses sample content. Live AI responses will be enabled in the RAG milestone.</div>
-        <div className="preview-input"><span>Write a message...</span><button disabled aria-label="Send preview message"><ArrowUpRight size={16} /></button></div>
-      </section>
-    </div>
-  )
-}
-
-function Dashboard({ range, setRange, search, onViewAll, onViewAnalytics, firstName }: {
-  range: ChartRange
-  setRange: (value: ChartRange) => void
-  search: string
-  onViewAll: () => void
-  onViewAnalytics: () => void
-  firstName: string
-}) {
-  const filteredConversations = useMemo(() => conversations.filter((conversation) => {
-    const query = search.trim().toLowerCase()
-    return !query || [conversation.customer, conversation.email, conversation.subject, conversation.id, conversation.status].some((value) => value.toLowerCase().includes(query))
-  }), [search])
-
-  return (
-    <>
-      <div className="page-heading-row">
-        <div><div className="eyebrow page-eyebrow">{new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()).toUpperCase()}</div><h1>Good morning, {firstName} <span>✦</span></h1><p>Here's what's happening with your support workspace today.</p></div>
-        <div className="page-actions"><button className="button button-secondary" onClick={() => window.print()}><ArrowDownUp size={15} /> Export report</button><button className="button button-primary" onClick={onViewAll}><Plus size={16} /> View conversations</button></div>
-      </div>
-
-      <div className="metrics-grid">
-        <MetricCard label="Total conversations" value="24,892" change="18.6%" comparison="Compared to last month" icon={<MessageSquareText size={18} />} iconTone="metric-icon-indigo" />
-        <MetricCard label="AI resolution rate" value="82.4%" change="4.2%" comparison="Compared to last month" icon={<Sparkles size={18} />} iconTone="metric-icon-violet" />
-        <MetricCard label="Avg. response time" value="1.8s" change="12.3%" comparison="Faster than last month" positive={false} icon={<Activity size={18} />} iconTone="metric-icon-blue" />
-        <MetricCard label="Customer satisfaction" value="4.92" change="0.2" comparison="Out of 5.0 · Last 30 days" icon={<ShieldCheck size={18} />} iconTone="metric-icon-green" />
-      </div>
-
-      <div className="analytics-grid">
-        <div className="analytics-main"><ConversationChart range={range} setRange={setRange} /></div>
-        <div className="analytics-side"><ResolutionPanel /></div>
-      </div>
-
-      <div className="lower-grid">
-        <div className="lower-main"><ConversationTable conversations={filteredConversations} onViewAll={onViewAll} /></div>
-        <div className="lower-side"><TopicsPanel onViewAll={onViewAnalytics} /><AgentHealthPanel /></div>
-      </div>
-      <div className="dashboard-footnote"><span><i /> Live workspace overview</span><span>Data shown is sample data for the UI milestone</span></div>
-    </>
-  )
-}
-
 function ComingSoonPage({ title, onBack }: { title: string; onBack: () => void }) {
   const description = pageDescriptions[title] ?? 'Find product guidance and answers to common questions about your workspace.'
   const Icon = [...primaryNav, ...workspaceNav].find((item) => item.label === title)?.icon ?? FileText
@@ -361,7 +259,6 @@ function AppContent() {
   const [search, setSearch] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [previewOpen, setPreviewOpen] = useState(false)
 
   if (loading) {
     return <div className="auth-loading"><span className="brand-mark"><Sparkles size={18} /></span><span>Preparing your workspace…</span></div>
@@ -397,7 +294,7 @@ function AppContent() {
         <Header search={search} setSearch={setSearch} onMenu={() => setSidebarOpen(true)} onNotifications={() => setNotificationsOpen((value) => !value)} notificationsOpen={notificationsOpen} onHelp={() => navigate('Help center')} activePage={activePage} initials={initials} fullName={user.fullName} email={user.email} onLogout={() => { void signOut().then(() => routerNavigate('/login', { replace: true })) }} />
         <main className="main-content" onClick={() => { if (notificationsOpen) setNotificationsOpen(false) }}>
           {activePage === 'Overview' ? (
-            <Dashboard range={range} setRange={setRange} search={search} onViewAll={() => navigate('Conversations')} onViewAnalytics={() => navigate('Analytics')} firstName={firstName} />
+            <LiveDashboard key={currentWorkspaceId} range={range} setRange={setRange} search={search} onViewAll={() => navigate('Conversations')} firstName={firstName} />
           ) : activePage === 'Conversations' ? (
             <ConversationsPage />
           ) : activePage === 'Customers' ? (
@@ -414,8 +311,7 @@ function AppContent() {
           <footer className="app-footer"><span>© 2026 Copilot Inc.</span><span><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#status">System status <i /></a></span></footer>
         </main>
       </div>
-      <button className="floating-test-button" onClick={() => setPreviewOpen(true)}><Sparkles size={16} /> Test assistant</button>
-      {previewOpen && <TestAssistantModal onClose={() => setPreviewOpen(false)} workspaceName={workspaceName} />}
+      <button className="floating-test-button" onClick={() => navigate('Knowledge base')}><Sparkles size={16} /> Test assistant</button>
     </div>
   )
 }

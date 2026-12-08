@@ -49,13 +49,13 @@ export function ConversationTable({ conversations, onViewAll }: ConversationTabl
                   </div>
                 </td>
                 <td><span className="channel-label"><MessageCircle size={14} /> {item.channel}</span></td>
-                <td><span className={`status-pill status-${item.status.toLowerCase().replace(' ', '-')}`}><i />{item.status}</span></td>
+                <td><span className={`status-pill status-${item.status === 'Closed' ? 'resolved' : item.status === 'Pending' ? 'escalated' : 'in-progress'}`}><i />{item.status}</span></td>
                 <td className="activity-time">{item.time}</td>
                 <td><span className="icon-button subtle-button" aria-hidden="true"><MoreHorizontal size={17} /></span></td>
               </tr>
             ))}
             {conversations.length === 0 && (
-              <tr><td className="empty-table" colSpan={6}>No conversations match your search.</td></tr>
+              <tr><td className="empty-table" colSpan={6}>No recent conversations to show.</td></tr>
             )}
           </tbody>
         </table>
