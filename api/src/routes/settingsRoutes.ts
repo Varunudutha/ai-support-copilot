@@ -32,23 +32,25 @@ const router = Router({ mergeParams: true })
 router.use(requireAuth, requireWorkspaceAccess)
 
 // ============ Workspace Settings ============
-router.get('/settings', getWorkspaceSettings)
-router.patch('/settings', requireWorkspaceRoles('owner', 'admin'), updateWorkspaceSettings)
+router.get('/', getWorkspaceSettings)
+router.get('/settings', getWorkspaceSettings) // legacy compatibility
+router.patch('/', requireWorkspaceRoles('owner', 'admin'), updateWorkspaceSettings)
+router.patch('/settings', requireWorkspaceRoles('owner', 'admin'), updateWorkspaceSettings) // legacy compatibility
 
 // ============ Webhook Endpoints ============
-router.get('/webhooks', listWebhookEndpoints)
+router.get('/webhooks', requireWorkspaceRoles('owner', 'admin'), listWebhookEndpoints)
 router.post('/webhooks', requireWorkspaceRoles('owner', 'admin'), createWebhookEndpoint)
-router.get('/webhooks/:webhookId', getWebhookEndpoint)
+router.get('/webhooks/:webhookId', requireWorkspaceRoles('owner', 'admin'), getWebhookEndpoint)
 router.patch('/webhooks/:webhookId', requireWorkspaceRoles('owner', 'admin'), updateWebhookEndpoint)
 router.delete('/webhooks/:webhookId', requireWorkspaceRoles('owner', 'admin'), deleteWebhookEndpoint)
 router.post('/webhooks/:webhookId/rotate-secret', requireWorkspaceRoles('owner', 'admin'), rotateWebhookSecret)
-router.get('/webhooks/:webhookId/deliveries', getWebhookDeliveryLogs)
+router.get('/webhooks/:webhookId/deliveries', requireWorkspaceRoles('owner', 'admin'), getWebhookDeliveryLogs)
 router.post('/webhooks/:webhookId/test', requireWorkspaceRoles('owner', 'admin'), testWebhookEndpoint)
 
 // ============ Integrations ============
-router.get('/integrations', listIntegrations)
+router.get('/integrations', requireWorkspaceRoles('owner', 'admin'), listIntegrations)
 router.post('/integrations', requireWorkspaceRoles('owner', 'admin'), createIntegration)
-router.get('/integrations/:integrationId', getIntegration)
+router.get('/integrations/:integrationId', requireWorkspaceRoles('owner', 'admin'), getIntegration)
 router.patch('/integrations/:integrationId', requireWorkspaceRoles('owner', 'admin'), updateIntegration)
 router.delete('/integrations/:integrationId', requireWorkspaceRoles('owner', 'admin'), deleteIntegration)
 router.post('/integrations/:integrationId/test', requireWorkspaceRoles('owner', 'admin'), testIntegration)

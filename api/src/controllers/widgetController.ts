@@ -119,13 +119,36 @@ export const createPublicConversation = asyncHandler(async (request: Request, re
   }
 
   // Find or create customer
-  let customer = await Customer.findOne({
-    workspaceId,
-    $or: [
-      { email: input.customer.email },
-      { externalId: input.customer.externalId },
-    ].filter(Boolean),
-  })
+  const identityEmail = input.customer.email?.trim().toLowerCase()
+  const identityExternalId = input.customer.externalId?.trim()
+
+  const emailMatch = identityEmail
+    ? await Customer.findOne({
+        workspaceId: workspaceId,
+        email: identityEmail,
+      })
+    : null
+
+  const externalIdMatch = identityExternalId
+    ? await Customer.findOne({
+        workspaceId: workspaceId,
+        externalId: identityExternalId,
+      })
+    : null
+
+  if (
+    emailMatch &&
+    externalIdMatch &&
+    !emailMatch._id.equals(externalIdMatch._id)
+  ) {
+    throw new AppError(
+      'Customer identifiers match different records.',
+      409,
+      'CUSTOMER_IDENTITY_CONFLICT',
+    )
+  }
+
+  let customer = emailMatch ?? externalIdMatch
 
   if (!customer) {
     customer = await Customer.create({

@@ -45,7 +45,7 @@ export async function generateRagAnswer(
 
   // Build conversation context if available
   let conversationContext = ''
-  if (options?.conversationHistory && options.conversationHistory.length > 0) {
+  if (options?.conversationHistory && options.conversationHistory.length > 0 && (options.aiConfig?.maxConversationHistory ?? 5) > 0) {
     const maxHistory = options.aiConfig?.maxConversationHistory ?? 5
     const history = options.conversationHistory
       .slice(-maxHistory)
