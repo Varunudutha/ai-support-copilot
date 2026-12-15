@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
+import { ConversationTicketAction } from './ConversationTicketAction'
+import { useSearchParams } from 'react-router-dom'
 
 type ConversationStatus = 'open' | 'pending' | 'closed'
 type SenderType = 'customer' | 'assistant' | 'agent' | 'system'
@@ -188,6 +190,10 @@ function getInitials(name: string): string {
 export function ConversationsPage() {
   const { activeWorkspace, activeWorkspaceRole, apiRequest } = useAuth()
   const workspaceId = activeWorkspace?.id ?? ''
+  const [linkParams] = useSearchParams()
+  const requestedConversation = linkParams.get('conversation')
+  const linkedConversationId = linkParams.get('workspace') === workspaceId && requestedConversation && /^[a-fA-F0-9]{24}$/.test(requestedConversation) ? requestedConversation : null
+  const detailRequest = useRef(0)
 
   // Conversation list state
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -265,29 +271,34 @@ export function ConversationsPage() {
   }, [apiRequest, workspaceId, currentPage, statusFilter])
 
   // Load selected conversation messages
-  const loadConversationMessages = useCallback(async (conversation: Conversation) => {
+  const loadConversationMessages = useCallback(async (conversation: Conversation | string) => {
     if (!workspaceId) return
-
-    setSelectedConversation(conversation)
+    const requestId = ++detailRequest.current
+    const conversationId = typeof conversation === 'string' ? conversation : conversation._id
+    setSelectedConversation(typeof conversation === 'string' ? null : conversation)
+    setMessages([])
     setLoadingMessages(true)
     setMessagesError('')
 
     try {
       const response = await apiRequest<GetConversationResponse>(
-        `/workspaces/${workspaceId}/conversations/${conversation._id}?limit=100`,
+        `/workspaces/${workspaceId}/conversations/${conversationId}?limit=100`,
       )
 
+      if (requestId !== detailRequest.current) return
+      setSelectedConversation(response.conversation)
       setMessages(response.messages ?? [])
       setMessagesHasMore(response.pagination.hasMore ?? false)
       // Track the earliest message ID for "load more" pagination
       setEarliestMessageId(response.messages.length > 0 ? response.messages[0]._id : null)
     } catch (cause) {
+      if (requestId !== detailRequest.current) return
       setMessagesError(cause instanceof Error ? cause.message : 'Unable to load messages.')
       setMessages([])
       setMessagesHasMore(false)
       setEarliestMessageId(null)
     } finally {
-      setLoadingMessages(false)
+      if (requestId === detailRequest.current) setLoadingMessages(false)
     }
   }, [apiRequest, workspaceId])
 
@@ -326,6 +337,10 @@ export function ConversationsPage() {
   useEffect(() => {
     void loadConversations()
   }, [loadConversations])
+
+  useEffect(() => {
+    if (linkedConversationId) void loadConversationMessages(linkedConversationId)
+  }, [linkedConversationId, loadConversationMessages])
 
   // Scroll to bottom when new messages arrive
   const scrollToBottom = useCallback(() => {
@@ -426,6 +441,7 @@ export function ConversationsPage() {
         setMessages((prev) => [...prev, response.aiMessage!])
       }
 
+      setSelectedConversation(current => current?._id === response.conversation._id ? response.conversation : current)
       // Update conversation in list (last message time, count)
       await loadConversations()
     } catch (cause) {
@@ -673,6 +689,7 @@ export function ConversationsPage() {
                 </div>
               </div>
               <div className="conversation-header-actions">
+                <ConversationTicketAction key={`${workspaceId}:${selectedConversation._id}`} conversationId={selectedConversation._id} status={selectedConversation.status} assignedTo={selectedConversation.assignedTo}/>
                 {selectedConversation.status !== 'closed' && canCreateConversation && (
                   <>
                     {/* Status dropdown */}
@@ -840,7 +857,8 @@ export function ConversationsPage() {
         ) : (
           <div className="conversation-detail-empty">
             <MessageSquareText size={48} />
-            <strong>Select a conversation</strong>
+            <strong>{loadingMessages ? "Loading conversation…" : "Select a conversation"}</strong>
+            {messagesError && <p role="alert">{messagesError}</p>}
             <p>Choose a conversation from the list to view messages and reply.</p>
             {canCreateConversation && (
               <button className="button button-primary" type="button" onClick={handleOpenNewConversation}>

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../../auth/AuthContext'
+import { Link, useSearchParams } from 'react-router-dom'
 import './support-tickets.css'
 
 type Status = 'open' | 'in_progress' | 'resolved' | 'closed'
@@ -11,7 +12,7 @@ const priorities: Priority[] = ['low', 'medium', 'high', 'urgent']
 const label = (v: string) => v.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
 const date = (v: string) => new Date(v).toLocaleString()
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Request failed. Please retry.'
-interface Summary { _id: string; subject: string; customerId: string; customerName: string; priority: Priority; status: Status; assignedTo: string | null; revision: number; updatedAt: string }
+interface Summary { _id: string; sourceConversationId?: string | null; subject: string; customerId: string; customerName: string; priority: Priority; status: Status; assignedTo: string | null; revision: number; updatedAt: string }
 interface Ticket extends Summary { description: string; createdAt: string; resolvedAt: string | null; closedAt: string | null; activity: { actorName: string; at: string; kind: string; message: string }[] }
 interface CustomerOption { _id: string; displayName: string; email?: string | null }
 interface Assignee { _id: string; fullName: string }
@@ -34,7 +35,11 @@ function TicketWorkspace({ workspaceId, workspaceName, role, userId, api }: { wo
   const [mine, setMine] = useState(false)
   const [page, setPage] = useState(1)
   const [refresh, setRefresh] = useState(0)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [params] = useSearchParams()
+  const requested = params.get('ticket')
+  const linkedId = params.get('workspace') === workspaceId && requested && /^[a-fA-F0-9]{24}$/.test(requested) ? requested : null
+  const [selected, setSelected] = useState<string | null>(linkedId)
+  useEffect(() => { if (linkedId) setSelected(linkedId) }, [linkedId])
   const [detail, setDetail] = useState<Ticket | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -144,5 +149,5 @@ function TicketEditor({ ticket, path, api, role, userId, assignees, onSaved }: {
     try {const result = await api<{ticket:Ticket}>(`${path}/${ticket._id}`, {method:'PATCH',body:JSON.stringify(patch)}); onSaved(result.ticket)}
     catch(e) {setError(errorText(e))} finally {setBusy(false)}
   }
-  return <div className="st-detail"><h3>{ticket.subject}</h3><p className="st-muted">#{ticket._id.slice(-8)} · {ticket.customerName} · Created {date(ticket.createdAt)}</p><p className="st-description">{ticket.description}</p><p className="st-muted">{ticket.resolvedAt ? `Resolved: ${date(ticket.resolvedAt)}. ` : ''}{ticket.closedAt ? `Closed: ${date(ticket.closedAt)}.` : ''}</p>{!canEdit && <p className="st-muted">Read-only: you cannot modify this ticket.</p>}{error && <p className="st-error" role="alert">{error}</p>}<form className="st-form" onSubmit={save}><fieldset disabled={!canEdit || busy}><div className="st-fields"><label>Status<select value={status} onChange={e => setStatus(e.target.value as Status)}>{validStatuses.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label><label>Priority<select value={priority} onChange={e => setPriority(e.target.value as Priority)}>{priorities.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label><label>Assignee<select value={assignedTo} onChange={e => setAssignedTo(e.target.value)}><option value="">Unassigned</option>{currentMissing && <option value={ticket.assignedTo ?? ''}>Current member (unavailable)</option>}{validAssignees.map(a => <option key={a._id} value={a._id}>{a.fullName}{a._id === userId ? ' (me)' : ''}</option>)}</select></label></div><label>Internal note<textarea rows={3} maxLength={3000} value={note} onChange={e => setNote(e.target.value)} placeholder="Add troubleshooting or resolution details…"/></label><button className="button button-primary" type="submit" disabled={!dirty || busy || !canEdit}>{busy ? 'Saving…' : 'Save changes'}</button></fieldset></form><h3>Activity history</h3><div className="st-history">{[...ticket.activity].reverse().map((event,i) => <article key={`${event.at}-${i}`}><strong>{event.actorName} · {label(event.kind)}</strong><small>{date(event.at)}</small><p>{event.message}</p></article>)}</div></div>
+  return <div className="st-detail"><h3>{ticket.subject}</h3><p className="st-muted">#{ticket._id.slice(-8)} · {ticket.customerName} · Created {date(ticket.createdAt)}</p><p className="st-description">{ticket.description}</p>{ticket.sourceConversationId && <p className="st-muted">Linked conversation: <Link className="ct-source-link" to={`/conversations?workspace=${encodeURIComponent(path.split("/")[2])}&conversation=${encodeURIComponent(ticket.sourceConversationId)}`}>Open conversation #{ticket.sourceConversationId.slice(-8)}</Link></p>}<p className="st-muted">{ticket.resolvedAt ? `Resolved: ${date(ticket.resolvedAt)}. ` : ''}{ticket.closedAt ? `Closed: ${date(ticket.closedAt)}.` : ''}</p>{!canEdit && <p className="st-muted">Read-only: you cannot modify this ticket.</p>}{error && <p className="st-error" role="alert">{error}</p>}<form className="st-form" onSubmit={save}><fieldset disabled={!canEdit || busy}><div className="st-fields"><label>Status<select value={status} onChange={e => setStatus(e.target.value as Status)}>{validStatuses.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label><label>Priority<select value={priority} onChange={e => setPriority(e.target.value as Priority)}>{priorities.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label><label>Assignee<select value={assignedTo} onChange={e => setAssignedTo(e.target.value)}><option value="">Unassigned</option>{currentMissing && <option value={ticket.assignedTo ?? ''}>Current member (unavailable)</option>}{validAssignees.map(a => <option key={a._id} value={a._id}>{a.fullName}{a._id === userId ? ' (me)' : ''}</option>)}</select></label></div><label>Internal note<textarea rows={3} maxLength={3000} value={note} onChange={e => setNote(e.target.value)} placeholder="Add troubleshooting or resolution details…"/></label><button className="button button-primary" type="submit" disabled={!dirty || busy || !canEdit}>{busy ? 'Saving…' : 'Save changes'}</button></fieldset></form><h3>Activity history</h3><div className="st-history">{[...ticket.activity].reverse().map((event,i) => <article key={`${event.at}-${i}`}><strong>{event.actorName} · {label(event.kind)}</strong><small>{date(event.at)}</small><p>{event.message}</p></article>)}</div></div>
 }

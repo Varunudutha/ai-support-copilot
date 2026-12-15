@@ -1,0 +1,8 @@
+.ct-action { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; max-width:100%; }
+.ct-priority { display:flex; flex-direction:column; gap:3px; font-size:10px; color:#667085; }
+.ct-priority select { border:1px solid #d0d5dd; border-radius:6px; padding:5px 8px; background:#fff; color:#344054; font:inherit; font-size:12px; text-transform:capitalize; }
+.ct-muted { color:#667085; font-size:11px; }
+.ct-error { color:#b42318; font-size:12px; overflow-wrap:anywhere; }
+.ct-source-link { display:inline-flex; margin:0 0 12px; font-size:13px; }
+.conversation-header-actions { flex-wrap:wrap; }
+@media(max-width:760px) { .ct-action { justify-content:flex-start; } .conversation-detail-header { flex-wrap:wrap; } }
