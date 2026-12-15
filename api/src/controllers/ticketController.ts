@@ -2,12 +2,17 @@ import type { Request } from 'express'
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { Customer } from '../models/Customer.js'
+import { Conversation } from '../models/Conversation.js'
+import { Message } from '../models/Message.js'
+import { canConvertConversation, buildConversationTicketText, isDuplicateTicketError } from '../services/conversationTicketPolicy.js'
 import { Membership } from '../models/Membership.js'
 import { User } from '../models/User.js'
 import { SupportTicket } from '../models/SupportTicket.js'
 import { canAssignTicket, canEditTicket, canTransitionTicket, escapeTicketSearch, ticketPriorities, ticketStatuses, type TicketStatus } from '../services/ticketPolicy.js'
 import { AppError } from '../utils/appError.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
+import { publishWebhook } from '../services/webhookDelivery.js'
+import { publishNotification } from '../services/notificationService.js'
 
 const objectId = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid identifier')
 const createSchema = z.object({
@@ -109,6 +114,8 @@ export const createTicket = asyncHandler(async (request, response) => {
     assignedTo: assignee, createdBy: actor.id, status: 'open',
     activity: [{ actorId: actor.id, actorName: actor.fullName, at: new Date(), kind: 'created', message: assignee ? `Ticket created and assigned to ${assignee}` : 'Ticket created without an assignee' }],
   })
+  await publishWebhook(workspace.id, 'ticket.created', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+  await publishNotification(workspace.id, 'ticket.created', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
   response.status(201).json({ ticket })
 })
 
@@ -149,5 +156,69 @@ export const updateTicket = asyncHandler(async (request, response) => {
     $set: set, $inc: { revision: 1 }, $push: { activity: { $each: activity, $slice: -100 } },
   }, { new: true, runValidators: true }).lean()
   if (!ticket) throw new AppError('Ticket changed. Refresh and try again.', 409, 'TICKET_CONFLICT')
+  await publishWebhook(workspace.id, 'ticket.updated', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+  await publishNotification(workspace.id, 'ticket.updated', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
   response.json({ ticket })
+})
+
+// GET is read-only; creation requires the current workspace support role and a pending conversation.
+const conversionSchema = z.object({ priority: z.enum(ticketPriorities).default('medium') }).strict()
+
+export const getConversationTicket = asyncHandler(async (request, response) => {
+  const { workspace } = context(request)
+  const conversationId = objectId.parse(request.params.conversationId)
+  const conversation = await Conversation.exists({ _id: conversationId, workspaceId: workspace.id })
+  if (!conversation) throw new AppError('Conversation not found in this workspace', 404, 'CONVERSATION_NOT_FOUND')
+  const ticket = await SupportTicket.findOne({ workspaceId: workspace.id, sourceConversationId: conversationId })
+    .select('_id subject status priority').lean()
+  response.json({ ticket })
+})
+
+export const convertConversationTicket = asyncHandler(async (request, response) => {
+  const { workspace, actor } = context(request)
+  const conversationId = objectId.parse(request.params.conversationId)
+  const input = conversionSchema.parse(request.body)
+  const conversation = await Conversation.findOne({ _id: conversationId, workspaceId: workspace.id }).lean()
+  if (!conversation) throw new AppError('Conversation not found in this workspace', 404, 'CONVERSATION_NOT_FOUND')
+
+  const linkedFilter = { workspaceId: workspace.id, sourceConversationId: conversation._id }
+  // The read endpoint already permits workspace members to view linked tickets.
+  // A repeated request must never change the existing ticket, even if the chat is now closed.
+  const existing = await SupportTicket.findOne(linkedFilter).lean()
+  if (existing) { response.json({ ticket: existing, created: false }); return }
+
+  const assignee = conversation.assignedTo ? String(conversation.assignedTo) : null
+  if (conversation.status !== 'pending') throw new AppError('Escalate the conversation to human support before creating a ticket', 409, 'CONVERSATION_NOT_PENDING')
+  if (!canConvertConversation(workspace.role, actor.id, conversation.status, assignee)) throw new AppError('This conversation belongs to another agent', 403, 'CONVERSION_FORBIDDEN')
+  if (assignee) await verifyAssignee(workspace.id, assignee)
+
+  const [customer, message] = await Promise.all([
+    Customer.findOne({ _id: conversation.customerId, workspaceId: workspace.id }).select('displayName').lean(),
+    Message.findOne({ conversationId: conversation._id, workspaceId: workspace.id, senderType: 'customer' }).sort({ createdAt: -1, _id: -1 }).select('content').lean(),
+  ])
+  if (!customer) throw new AppError('The conversation customer no longer exists in this workspace', 409, 'CUSTOMER_NOT_FOUND')
+  const text = buildConversationTicketText(conversation.subject, message?.content)
+  // Recheck state after reads. This is not a multi-document transaction; a later
+  // membership or assignment change can still occur before insertion.
+  const stillEligible = await Conversation.exists({ _id: conversation._id, workspaceId: workspace.id, status: 'pending', assignedTo: assignee, customerId: customer._id })
+  if (!stillEligible) throw new AppError('Conversation changed. Refresh and retry.', 409, 'CONVERSION_CONFLICT')
+  try {
+    // MongoDB's mandatory unique _id index provides idempotency even when
+    // autoIndex is disabled. Ordinary manual tickets continue to use generated IDs.
+    const ticket = await SupportTicket.create({
+      _id: conversation._id, sourceConversationId: conversation._id,
+      workspaceId: workspace.id, customerId: customer._id, customerName: customer.displayName,
+      subject: text.subject, description: text.description, priority: input.priority,
+      assignedTo: assignee, createdBy: actor.id, status: 'open',
+      activity: [{ actorId: actor.id, actorName: actor.fullName, at: new Date(), kind: 'created', message: `Created from conversation ${conversationId}. Original conversation retained.` }],
+    })
+    await publishWebhook(workspace.id, 'ticket.created', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+    await publishNotification(workspace.id, 'ticket.created', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
+    response.status(201).json({ ticket, created: true })
+  } catch (error) {
+    if (!isDuplicateTicketError(error)) throw error
+    const winner = await SupportTicket.findOne(linkedFilter).lean()
+    if (!winner) throw new AppError('Ticket identifier conflict. Contact an administrator.', 409, 'TICKET_IDENTIFIER_CONFLICT')
+    response.json({ ticket: winner, created: false })
+  }
 })

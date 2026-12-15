@@ -17,6 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
+import { ConversationTicketAction } from './ConversationTicketAction'
 
 type ConversationStatus = 'open' | 'pending' | 'closed'
 type SenderType = 'customer' | 'assistant' | 'agent' | 'system'
@@ -633,6 +634,7 @@ export function AgentInboxPage() {
                 </div>
               </div>
               <div className="conversation-header-actions">
+                <ConversationTicketAction key={`${workspaceId}:${selectedConversation._id}`} conversationId={selectedConversation._id} status={selectedConversation.status} assignedTo={selectedConversation.assignedTo}/>
                 {selectedConversation.status !== 'closed' && canManageConversations && (
                   <>
                     {/* Status dropdown */}

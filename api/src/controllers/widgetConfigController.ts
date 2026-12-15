@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { WidgetConfig, widgetTheme, widgetPosition } from '../models/WidgetConfig.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
+import { normalizeWidgetOrigin } from '../services/widgetSecurity.js'
+import { env } from '../config/env.js'
 
 const widgetConfigSchema = z.object({
   enabled: z.boolean().optional(),
@@ -70,6 +72,11 @@ export const updateWidgetConfig = asyncHandler(async (request: Request, response
   }
 
   const input = widgetConfigSchema.parse(request.body)
+  if (input.allowedOrigins) {
+    const origins = input.allowedOrigins.map(normalizeWidgetOrigin)
+    if (origins.some(origin => origin === null)) throw new AppError('Use exact HTTPS origins or loopback HTTP origins, without paths or wildcards.', 400, 'INVALID_WIDGET_ORIGIN')
+    input.allowedOrigins = [...new Set(origins.filter((origin): origin is string => origin !== null))]
+  }
 
   const config = await WidgetConfig.findOneAndUpdate(
     { workspaceId },
@@ -96,17 +103,8 @@ export const getWidgetEmbedCode = asyncHandler(async (request: Request, response
     throw new AppError('Widget not configured', 404, 'WIDGET_NOT_CONFIGURED')
   }
 
-  const widgetScriptUrl = `${process.env.FRONTEND_ORIGIN || 'http://localhost:5173'}/widget.js`
-  const embedCode = `<!-- AI Support Copilot Widget -->
-<script>
-  (function() {
-    var script = document.createElement('script');
-    script.src = '${widgetScriptUrl}';
-    script.async = true;
-    script.dataset.workspaceId = '${workspaceId}';
-    document.head.appendChild(script);
-  })();
-</script>`
+  const widgetScriptUrl = `${new URL(env.FRONTEND_ORIGIN).origin}/widget/widget.js`
+  const embedCode = `<script defer src="${widgetScriptUrl}" data-workspace-id="${workspaceId}"></script>`
 
   response.json({
     embedCode,

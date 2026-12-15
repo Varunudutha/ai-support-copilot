@@ -4,6 +4,7 @@ import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
 import { generateRagAnswer } from '../services/ragService.js'
 import { AIConfig } from '../models/AIConfig.js'
+import { decideHandoff } from '../services/aiEscalationPolicy.js'
 
 const answerSchema = z.object({
   question: z.string().trim().min(3).max(2_000),
@@ -30,5 +31,6 @@ export const answerKnowledgeQuestion = asyncHandler(async (
   response.json({
     question: input.question,
     ...result,
+    handoffRecommended: decideHandoff(result, aiConfig),
   })
 })

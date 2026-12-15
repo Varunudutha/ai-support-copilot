@@ -49,6 +49,9 @@ const conversationSchema = new Schema({
     min: 0,
     default: 0,
   },
+  widgetTokenHash: { type: String, default: null, select: false },
+  widgetOrigin: { type: String, default: null, select: false },
+  widgetExpiresAt: { type: Date, default: null, select: false },
   closedAt: {
     type: Date,
     default: null,

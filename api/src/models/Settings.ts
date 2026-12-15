@@ -30,6 +30,7 @@ const workspaceSettingsSchema = new Schema({
   notifyConversationResolved: { type: Boolean, default: true },
   notifyCustomerSatisfaction: { type: Boolean, default: true },
   notifyAiFeedback: { type: Boolean, default: true },
+  notifyTicketActivity: { type: Boolean, default: true },
   notifyDailyDigest: { type: Boolean, default: false },
   notifyWeeklyReport: { type: Boolean, default: false },
 
@@ -84,7 +85,8 @@ const webhookEndpointSchema = new Schema({
   },
   name: { type: String, trim: true, minlength: 1, maxlength: 100 },
   url: { type: String, trim: true, maxlength: 500 },
-  secret: { type: String, trim: true, maxlength: 100 },
+  secret: { type: String, trim: true, maxlength: 100, select: false },
+  lastTestAt: { type: Date, default: null },
   events: [{
     type: String,
     enum: [
@@ -99,6 +101,8 @@ const webhookEndpointSchema = new Schema({
       'customer.updated',
       'satisfaction.submitted',
       'ai_feedback.submitted',
+      'ticket.created',
+      'ticket.updated',
     ],
   }],
   isActive: { type: Boolean, default: true },
@@ -137,7 +141,13 @@ const webhookDeliveryLogSchema = new Schema({
   responseBody: { type: String, maxlength: 10000 },
   responseTimeMs: { type: Number },
   attempt: { type: Number, default: 1 },
-  status: { type: String, enum: ['success', 'failed', 'retrying'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'processing', 'success', 'failed', 'retrying'], default: 'pending' },
+  nextAttemptAt: { type: Date, default: null },
+  leaseUntil: { type: Date, default: null },
+  claimId: { type: String, default: null },
+  targetUrl: { type: String, select: false, default: null },
+  maxAttempts: { type: Number, default: 3 },
+  retryMinutes: { type: Number, default: 5 },
   error: { type: String, trim: true, maxlength: 500, default: '' },
   createdAt: { type: Date, default: Date.now },
   completedAt: { type: Date, default: null },
@@ -145,6 +155,8 @@ const webhookDeliveryLogSchema = new Schema({
 
 webhookDeliveryLogSchema.index({ workspaceId: 1, createdAt: -1 })
 webhookDeliveryLogSchema.index({ webhookId: 1, createdAt: -1 })
+webhookDeliveryLogSchema.index({ status: 1, nextAttemptAt: 1 })
+webhookDeliveryLogSchema.index({ status: 1, leaseUntil: 1 })
 
 // Integration configs (Slack, Teams, etc.)
 const integrationSchema = new Schema({
@@ -224,6 +236,7 @@ const userNotificationPreferenceSchema = new Schema({
   inAppConversationResolved: { type: Boolean, default: true },
   inAppCustomerSatisfaction: { type: Boolean, default: true },
   inAppAiFeedback: { type: Boolean, default: true },
+  inAppTicketActivity: { type: Boolean, default: true },
   // Push notifications (future)
   pushNewConversation: { type: Boolean, default: false },
   pushConversationAssigned: { type: Boolean, default: false },

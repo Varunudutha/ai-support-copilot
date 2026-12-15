@@ -31,7 +31,7 @@ export async function issueSession(userId: string, request: Request, response: R
   const refreshToken = createRefreshToken()
   const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000)
 
-  await RefreshSession.create({
+  const session = await RefreshSession.create({
     userId,
     tokenHash: hashRefreshToken(refreshToken),
     expiresAt,
@@ -40,7 +40,7 @@ export async function issueSession(userId: string, request: Request, response: R
 
   setRefreshCookie(response, refreshToken)
   return {
-    accessToken: createAccessToken(userId),
+    accessToken: createAccessToken(userId, String(session._id)),
     tokenType: 'Bearer' as const,
     expiresIn: durationToSeconds(env.ACCESS_TOKEN_TTL),
   }

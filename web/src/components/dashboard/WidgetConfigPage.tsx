@@ -188,7 +188,7 @@ export function WidgetConfigPage() {
             <Code size={15} /> Get embed code
           </button>
           {canManageWidget && (
-            <button className="button button-primary" type="submit" disabled={saving}>
+            <button className="button button-primary" type="submit" form="widget-config-form" disabled={saving}>
               {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
               {saving ? 'Saving...' : 'Save changes'}
             </button>
@@ -204,7 +204,7 @@ export function WidgetConfigPage() {
       {error && <div className="widget-alert widget-alert-error" role="alert"><AlertCircle size={17} /><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={15} /></button></div>}
       {notice && <div className="widget-alert widget-alert-success" role="status"><CheckCircle2 size={17} /><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><X size={15} /></button></div>}
 
-      <form className="widget-config-form" onSubmit={handleSave}>
+      <form id="widget-config-form" className="widget-config-form" onSubmit={handleSave}>
         <section className="widget-config-section">
           <h2>Widget Behavior</h2>
           <div className="widget-field">
@@ -384,7 +384,7 @@ export function WidgetConfigPage() {
               <Globe size={14} /> Add origin
             </button>
           )}
-          <p className="widget-origins-hint">Only these origins can load the widget. Use full URLs (e.g., https://example.com). Maximum 50 origins.</p>
+          <p className="widget-origins-hint">Only these origins can load the widget. Use exact HTTPS origins, including port if needed. Loopback HTTP is allowed for local testing. No paths or wildcards. Maximum 50 origins.</p>
           {config.allowedOrigins.length === 0 ? (
             <p className="widget-empty-origins">No origins configured. The widget will not load on any website until origins are added.</p>
           ) : (
@@ -443,7 +443,7 @@ export function WidgetConfigPage() {
             <div className="widget-embed-modal-body">
               <p>Copy this code and paste it into your website head or before the closing body tag.</p>
               <div className="widget-embed-code-wrap">
-                <pre><code dangerouslySetInnerHTML={{ __html: embedCode }} /></pre>
+                <pre><code>{embedCode}</code></pre>
                 <button className="widget-embed-copy-btn" onClick={copyEmbedCode} disabled={copied}>
                   {copied ? <CheckCircle2 size={16} /> : <Copy size={16} />}
                   {copied ? 'Copied!' : 'Copy to clipboard'}

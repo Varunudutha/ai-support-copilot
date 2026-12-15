@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import { basename } from 'node:path'
 import { readFile, rm } from 'node:fs/promises'
 import { z } from 'zod'
-import { KnowledgeDocument } from '../models/KnowledgeDocument.js'
+import { KnowledgeDocument, knowledgeDocumentMimeTypes } from '../models/KnowledgeDocument.js'
 import { KnowledgeChunk } from '../models/KnowledgeChunk.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
@@ -52,12 +52,16 @@ export const uploadKnowledgeDocument = asyncHandler(async (request: Request, res
     .slice(0, 255)
 
   try {
+    const mimeType = z.enum(knowledgeDocumentMimeTypes).safeParse(request.file.mimetype)
+    if (!mimeType.success) {
+      throw new AppError('Unsupported document MIME type', 400, 'INVALID_FILE_TYPE')
+    }
     const document = await KnowledgeDocument.create({
       workspaceId: request.workspace.id,
       uploadedBy: request.authUser.id,
       originalName: originalName || 'uploaded-document',
       storageKey: request.file.filename,
-      mimeType: request.file.mimetype,
+      mimeType: mimeType.data,
       fileSize: request.file.size,
       status: 'uploaded',
     })
