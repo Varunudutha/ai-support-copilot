@@ -11,7 +11,10 @@ import {
 } from '../models/Settings.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
-import { createHmac } from 'crypto'
+import { randomBytes } from 'node:crypto'
+import { env } from '../config/env.js'
+import { parseWebhookUrl, webhookEvents } from '../services/webhookSecurity.js'
+import { enqueueWebhook } from '../services/webhookDelivery.js'
 import { isValidTimezone, notificationPreferencesPatch } from '../services/settingsValidation.js'
 
 const workspaceSettingsSchema = z.object({
@@ -66,49 +69,14 @@ const workspaceSettingsSchema = z.object({
   maxApiCallsPerMinute: z.number().int().min(10).max(10000).optional(),
 })
 
+const webhookDestination = z.string().trim().max(500).refine(value => parseWebhookUrl(value) !== null, 'Use a public HTTPS hostname on port 443')
 const webhookEndpointSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  url: z.string().trim().url().max(500),
-  events: z.array(z.enum([
-    'conversation.created',
-    'conversation.updated',
-    'conversation.closed',
-    'conversation.escalated',
-    'conversation.assigned',
-    'message.created',
-    'message.ai_generated',
-    'customer.created',
-    'customer.updated',
-    'satisfaction.submitted',
-    'ai_feedback.submitted',
-  ])).min(1),
-  isActive: z.boolean().nullable().optional(),
-  maxDeliveryAttempts: z.number().int().min(1).max(10).optional(),
+  name: z.string().trim().min(1).max(100), url: webhookDestination,
+  events: z.array(z.enum(webhookEvents)).min(1).max(3), isActive: z.boolean().optional(),
+  maxDeliveryAttempts: z.number().int().min(1).max(5).optional(),
   retryIntervalMinutes: z.number().int().min(1).max(1440).optional(),
-  headers: z.unknown().optional(),
-})
-
-const webhookUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(100).optional(),
-  url: z.string().trim().url().max(500).optional(),
-  events: z.array(z.enum([
-    'conversation.created',
-    'conversation.updated',
-    'conversation.closed',
-    'conversation.escalated',
-    'conversation.assigned',
-    'message.created',
-    'message.ai_generated',
-    'customer.created',
-    'customer.updated',
-    'satisfaction.submitted',
-    'ai_feedback.submitted',
-  ])).min(1).optional(),
-  isActive: z.boolean().nullable().optional(),
-  maxDeliveryAttempts: z.number().int().min(1).max(10).optional(),
-  retryIntervalMinutes: z.number().int().min(1).max(1440).optional(),
-  headers: z.unknown().optional(),
-})
+}).strict()
+const webhookUpdateSchema = webhookEndpointSchema.partial().refine(value => Object.keys(value).length > 0, 'No changes supplied')
 
 const integrationSchema = z.object({
   type: z.enum(['slack', 'teams', 'email', 'webhook', 'zapier', 'custom']),
@@ -252,263 +220,63 @@ export const getSettingsInventory = asyncHandler(async (request: Request, respon
 
 // ============ Webhook Endpoints ============
 
-export const listWebhookEndpoints = asyncHandler(async (request: Request, response: Response) => {
+const webhookProjection = 'name url events isActive maxDeliveryAttempts retryIntervalMinutes lastDeliveryAt lastDeliveryStatus lastDeliveryError createdAt updatedAt'
+const deliveryProjection = 'event status attempt responseStatus responseTimeMs error createdAt completedAt nextAttemptAt'
+export const listWebhookEndpoints = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-
-  const webhooks = await WebhookEndpoint.find({ workspaceId: workspace.id })
-    .select('-secret -headers')
-    .sort({ createdAt: -1 })
-    .lean()
-
-  response.json({ webhooks })
+  const webhooks = await WebhookEndpoint.find({ workspaceId: workspace.id }).select(webhookProjection).sort({ createdAt: -1 }).limit(100).lean()
+  response.set('Cache-Control', 'no-store').json({ webhooks, deliveryEnabled: env.WEBHOOK_DELIVERY_ENABLED })
 })
-
-export const getWebhookEndpoint = asyncHandler(async (request: Request, response: Response) => {
+export const getWebhookEndpoint = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-  const webhookId = requireObjectId(request, 'webhookId')
-
-  const webhook = await WebhookEndpoint.findOne({
-    _id: webhookId,
-    workspaceId: workspace.id,
-  }).lean()
-
-  if (!webhook) {
-    throw new AppError('Webhook not found', 404, 'WEBHOOK_NOT_FOUND')
-  }
-
-  // Don't return the secret
-  const { secret, ...webhookWithoutSecret } = webhook
-  response.json({ webhook: webhookWithoutSecret })
+  const webhook = await WebhookEndpoint.findOne({ _id: requireObjectId(request, 'webhookId'), workspaceId: workspace.id }).select(webhookProjection).lean()
+  if (!webhook) throw new AppError('Webhook not found', 404)
+  response.set('Cache-Control', 'no-store').json({ webhook })
 })
-
-export const createWebhookEndpoint = asyncHandler(async (request: Request, response: Response) => {
+export const createWebhookEndpoint = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
   const input = webhookEndpointSchema.parse(request.body)
-
-  // Generate secret
-  const crypto = await import('crypto')
-  const secret = crypto.randomBytes(32).toString('hex')
-
-  const webhook = await WebhookEndpoint.create({
-    workspaceId: workspace.id,
-    name: input.name,
-    url: input.url,
-    secret,
-    events: input.events,
-    isActive: input.isActive ?? true,
-    maxDeliveryAttempts: input.maxDeliveryAttempts ?? 3,
-    retryIntervalMinutes: input.retryIntervalMinutes ?? 5,
-    headers: input.headers ?? {},
-  })
-
-  const { secret: _, ...webhookWithoutSecret } = webhook.toObject()
-  response.status(201).json({
-    message: 'Webhook created successfully',
-    webhook: webhookWithoutSecret,
-    secret, // Only returned once on creation
-  })
+  if (await WebhookEndpoint.countDocuments({ workspaceId: workspace.id }) >= 50) throw new AppError('Webhook endpoint limit reached', 409)
+  const secret = randomBytes(32).toString('hex')
+  const saved = await WebhookEndpoint.create({ ...input, workspaceId: workspace.id, secret, isActive: input.isActive ?? false, headers: {} })
+  const webhook = await WebhookEndpoint.findOne({ _id: saved._id, workspaceId: workspace.id }).select(webhookProjection).lean()
+  response.set('Cache-Control', 'no-store').status(201).json({ webhook, secret })
 })
-
-export const updateWebhookEndpoint = asyncHandler(async (request: Request, response: Response) => {
+export const updateWebhookEndpoint = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
-  const webhookId = requireObjectId(request, 'webhookId')
   const input = webhookUpdateSchema.parse(request.body)
-
-  const webhook = await WebhookEndpoint.findOneAndUpdate(
-    { _id: webhookId, workspaceId: workspace.id },
-    { $set: input },
-    { new: true, runValidators: true },
-  )
-
-  if (!webhook) {
-    throw new AppError('Webhook not found', 404, 'WEBHOOK_NOT_FOUND')
-  }
-
-  const { secret, ...webhookWithoutSecret } = webhook.toObject()
-  response.json({
-    message: 'Webhook updated successfully',
-    webhook: webhookWithoutSecret,
-  })
+  const webhook = await WebhookEndpoint.findOneAndUpdate({ _id: requireObjectId(request, 'webhookId'), workspaceId: workspace.id }, { $set: { ...input, updatedAt: new Date() } }, { new: true, runValidators: true }).select(webhookProjection).lean()
+  if (!webhook) throw new AppError('Webhook not found', 404)
+  response.set('Cache-Control', 'no-store').json({ webhook })
 })
-
-export const deleteWebhookEndpoint = asyncHandler(async (request: Request, response: Response) => {
+export const deleteWebhookEndpoint = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
+  const result = await WebhookEndpoint.deleteOne({ _id: requireObjectId(request, 'webhookId'), workspaceId: workspace.id })
+  if (!result.deletedCount) throw new AppError('Webhook not found', 404)
+  response.json({ message: 'Webhook deleted. Undelivered jobs will fail without sending.' })
+})
+export const rotateWebhookSecret = asyncHandler(async (request, response) => {
+  const workspace = requireWorkspace(request)
+  const secret = randomBytes(32).toString('hex')
+  const webhook = await WebhookEndpoint.findOneAndUpdate({ _id: requireObjectId(request, 'webhookId'), workspaceId: workspace.id }, { $set: { secret, secretRotationAt: new Date(), updatedAt: new Date() } }, { new: true }).select(webhookProjection).lean()
+  if (!webhook) throw new AppError('Webhook not found', 404)
+  response.set('Cache-Control', 'no-store').json({ webhook, secret })
+})
+export const getWebhookDeliveryLogs = asyncHandler(async (request, response) => {
+  const workspace = requireWorkspace(request)
   const webhookId = requireObjectId(request, 'webhookId')
-
-  const result = await WebhookEndpoint.deleteOne({
-    _id: webhookId,
-    workspaceId: workspace.id,
-  })
-
-  if (result.deletedCount === 0) {
-    throw new AppError('Webhook not found', 404, 'WEBHOOK_NOT_FOUND')
-  }
-
-  response.json({ message: 'Webhook deleted successfully' })
+  const { page, limit } = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) }).parse(request.query)
+  const filter = { workspaceId: workspace.id, webhookId }
+  const [logs, total] = await Promise.all([WebhookDeliveryLog.find(filter).select(deliveryProjection).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), WebhookDeliveryLog.countDocuments(filter)])
+  response.set('Cache-Control', 'no-store').json({ logs, pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } })
 })
-
-export const rotateWebhookSecret = asyncHandler(async (request: Request, response: Response) => {
+export const testWebhookEndpoint = asyncHandler(async (request, response) => {
   const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
-  const webhookId = requireObjectId(request, 'webhookId')
-
-  const crypto = await import('crypto')
-  const secret = crypto.randomBytes(32).toString('hex')
-
-  const webhook = await WebhookEndpoint.findOneAndUpdate(
-    { _id: webhookId, workspaceId: workspace.id },
-    { $set: { secret, secretRotationAt: new Date() } },
-    { new: true },
-  )
-
-  if (!webhook) {
-    throw new AppError('Webhook not found', 404, 'WEBHOOK_NOT_FOUND')
-  }
-
-  const { secret: _, ...webhookWithoutSecret } = webhook.toObject()
-  response.json({
-    message: 'Webhook secret rotated successfully',
-    webhook: webhookWithoutSecret,
-    secret, // Only returned once on rotation
-  })
-})
-
-export const getWebhookDeliveryLogs = asyncHandler(async (request: Request, response: Response) => {
-  const workspace = requireWorkspace(request)
-  // webhookId is validated by requireObjectId but not used directly in query
-  requireObjectId(request, 'webhookId')
-
-  const page = Math.max(1, Number(request.query.page) || 1)
-  const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 50))
-
-  const filter: Record<string, unknown> = { workspaceId: workspace.id }
-  filter.webhookId = new mongoose.Types.ObjectId(request.params.webhookId)
-
-  const [logs, total] = await Promise.all([
-    WebhookDeliveryLog.find(filter)
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    WebhookDeliveryLog.countDocuments(filter),
-  ])
-
-  response.json({
-    logs,
-    pagination: {
-      page,
-      limit,
-      total,
-      pages: Math.ceil(total / limit),
-    },
-  })
-})
-
-export const testWebhookEndpoint = asyncHandler(async (request: Request, response: Response) => {
-  const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
-  const webhookId = requireObjectId(request, 'webhookId')
-
-  const webhook = await WebhookEndpoint.findOne({
-    _id: webhookId,
-    workspaceId: workspace.id,
-  })
-
-  if (!webhook) {
-    throw new AppError('Webhook not found', 404, 'WEBHOOK_NOT_FOUND')
-  }
-
-  // Send test payload
-  const testPayload = {
-    event: 'webhook.test',
-    timestamp: new Date().toISOString(),
-    data: {
-      message: 'This is a test webhook from AI Support Copilot',
-      workspaceId: workspace.id.toString(),
-      webhookId: webhookId.toString(),
-    },
-  }
-
-  const startTime = Date.now()
-  let status = 'failed'
-  let error = ''
-  let responseStatus = 0
-  let responseBody = ''
-
-  try {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 10000)
-
-    const response = await fetch(webhook.url ?? '', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Webhook-Signature': createHmac('sha256', webhook.secret ?? '')
-          .update(JSON.stringify(testPayload))
-          .digest('hex'),
-        ...Object.fromEntries(webhook.headers ?? new Map()),
-      },
-      body: JSON.stringify(testPayload),
-      signal: controller.signal,
-    })
-
-    clearTimeout(timeout)
-    responseStatus = response.status
-    responseBody = await response.text()
-
-    if (response.ok) {
-      status = 'success'
-    } else {
-      status = 'failed'
-      error = `HTTP ${response.status}: ${responseBody}`
-    }
-  } catch (err) {
-    status = 'failed'
-    error = err instanceof Error ? err.message : 'Unknown error'
-  }
-
-  const responseTimeMs = Date.now() - startTime
-
-  // Log the delivery
-  await WebhookDeliveryLog.create({
-    workspaceId: workspace.id,
-    webhookId: webhook._id,
-    event: 'webhook.test',
-    payload: testPayload,
-    requestHeaders: { 'Content-Type': 'application/json' },
-    responseStatus,
-    responseBody: responseBody.slice(0, 10000),
-    responseTimeMs,
-    attempt: 1,
-    status: status === 'success' ? 'success' : 'failed',
-    error,
-  })
-
-  response.json({
-    message: 'Test webhook sent',
-    status,
-    responseTimeMs,
-    responseStatus,
-    error: error || undefined,
-  })
+  if (!env.WEBHOOK_DELIVERY_ENABLED) throw new AppError('Outbound webhook delivery is disabled on this server', 503, 'WEBHOOK_DISABLED')
+  const webhook = await WebhookEndpoint.findOneAndUpdate({ _id: requireObjectId(request, 'webhookId'), workspaceId: workspace.id, isActive: true, $or: [{ lastTestAt: null }, { lastTestAt: { $lte: new Date(Date.now() - 60000) } }] }, { $set: { lastTestAt: new Date() } }, { new: true }).lean()
+  if (!webhook) throw new AppError('Active endpoint required; tests are limited to one per minute', 429)
+  const job = await enqueueWebhook(workspace.id, webhook, 'webhook.test', { message: 'Test event from AI Support Copilot' })
+  response.status(202).json({ message: 'Test queued. Refresh delivery history for its result.', deliveryId: String(job._id) })
 })
 
 // ============ Integrations ============
@@ -617,52 +385,8 @@ export const deleteIntegration = asyncHandler(async (request: Request, response:
   response.json({ message: 'Integration deleted successfully' })
 })
 
-export const testIntegration = asyncHandler(async (request: Request, response: Response) => {
-  const workspace = requireWorkspace(request)
-  if (!request.authUser) {
-    throw new AppError('Authentication required', 401, 'AUTHENTICATION_REQUIRED')
-  }
-
-  const integrationId = requireObjectId(request, 'integrationId')
-
-  const integration = await Integration.findOne({
-    _id: integrationId,
-    workspaceId: workspace.id,
-  })
-
-  if (!integration) {
-    throw new AppError('Integration not found', 404, 'INTEGRATION_NOT_FOUND')
-  }
-
-  // Test based on integration type
-  let status = 'failed'
-  let error = ''
-
-  try {
-    // This would be implemented based on integration type
-    // For now, just validate config
-    if (!integration.config || Object.keys(integration.config).length === 0) {
-      throw new Error('Integration not configured')
-    }
-    status = 'success'
-  } catch (err) {
-    error = err instanceof Error ? err.message : 'Unknown error'
-  }
-
-  // Update last sync
-  await Integration.findByIdAndUpdate(integration._id, {
-    $set: {
-      lastSyncAt: new Date(),
-      lastSyncStatus: status,
-      lastSyncError: error,
-    },
-  })
-
-  response.json({
-    message: 'Integration test completed',
-    status,
-    error: error || undefined,
-  })
+export const testIntegration = asyncHandler(async (_request, _response) => {
+  throw new AppError('Provider-specific integration tests are not implemented. Use signed webhooks for supported outbound events.', 501, 'INTEGRATION_NOT_IMPLEMENTED')
 })
 
 // ============ Email Templates ============

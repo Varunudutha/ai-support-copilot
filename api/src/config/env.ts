@@ -6,6 +6,7 @@ dotenv.config()
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
+  WEBHOOK_DELIVERY_ENABLED: z.enum(['true', 'false']).default('false').transform(v => v === 'true'),
   PUBLIC_WIDGET_ENABLED: z.enum(['true', 'false']).default('false').transform(v => v === 'true'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(1).default(0),
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/ai_support_copilot'),

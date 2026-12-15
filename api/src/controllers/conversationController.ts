@@ -8,6 +8,7 @@ import { Membership } from '../models/Membership.js'
 import { AIConfig } from '../models/AIConfig.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
+import { publishWebhook } from '../services/webhookDelivery.js'
 import { generateRagAnswer, RAG_NO_ANSWER, type RagAnswer } from '../services/ragService.js'
 import { decideHandoff, HANDOFF_MESSAGE, SERVICE_UNAVAILABLE_MESSAGE } from '../services/aiEscalationPolicy.js'
 
@@ -268,6 +269,7 @@ export const createConversation = asyncHandler(async (request: Request, response
 
     const latest = await Conversation.findOne({ _id: conversation._id, workspaceId: workspace.id }).lean()
 
+    await publishWebhook(workspace.id, 'conversation.created', { conversationId: String(conversation._id), channel: 'dashboard' })
     response.status(201).json({
       message: 'Conversation created successfully',
       conversation: (await withCustomers(
