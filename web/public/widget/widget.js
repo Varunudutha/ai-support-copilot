@@ -1,570 +1,146 @@
-/**
- * AI Support Copilot - Embeddable Chat Widget
- *
- * Usage:
- * <script src="https://your-domain.com/widget.js" data-workspace-id="YOUR_WORKSPACE_ID" async></script>
- *
- * Or programmatically:
- * window.AISupportCopilot = { workspaceId: 'YOUR_WORKSPACE_ID' };
- * (function() { var s = document.createElement('script'); s.src = 'https://your-domain.com/widget.js'; s.async = true; document.head.appendChild(s); })();
- */
-
-(function() {
+(() => {
   'use strict';
+  // M13.03.02 — polished visitor chat experience
+  const script = document.currentScript;
+  if (!script) return;
+  const workspace = script.dataset.workspaceId;
+  if (!/^[a-fA-F0-9]{24}$/.test(workspace || '')) return;
+  const server = new URL(script.src).origin;
+  const base = `${server}/api/workspaces/${workspace}/widget`;
+  const storageKey = `copilot-widget-v2:${server}:${workspace}`;
+  const hostId = `copilot-widget-${workspace}`;
+  if (document.getElementById(hostId)) return;
+  const host = document.createElement('div'); host.id = hostId;
+  (document.body || document.documentElement).append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  const el = (tag, value, cls) => { const node = document.createElement(tag); if (value != null) node.textContent = value; if (cls) node.className = cls; return node; };
+  const button = (label, cls) => { const b = el('button', label, cls); b.type = 'button'; return b; };
+  const icon = kind => {
+    const paths = { chat:['M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-3.5-.7L3 21l1.7-5.7A8.5 8.5 0 1 1 21 11.5Z','M8 11h8','M8 15h5'], close:['M6 6l12 12','M18 6 6 18'], send:['m22 2-7 20-4-9-9-4 20-7Z','M22 2 11 13'], shield:['M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z','m9 12 2 2 4-4'] };
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','icon');svg.setAttribute('aria-hidden','true');
+    for(const d of paths[kind]){const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);svg.append(p)}return svg;
+  };
+  const contrast = hex => {
+    const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2] > .179 ? '#101827' : '#ffffff';
+  };
 
-  // Configuration from script tag
-  const scriptTag = document.currentScript || document.querySelector('script[data-workspace-id]');
-  const workspaceId = scriptTag?.dataset?.workspaceId || window.AISupportCopilot?.workspaceId;
-
-  if (!workspaceId) {
-    console.error('[AI Support Copilot] No workspaceId provided. Add data-workspace-id to script tag or set window.AISupportCopilot.workspaceId');
-    return;
-  }
-
-  // Widget state
-  let isOpen = false;
-  let isMinimized = false;
+  const style = el('style', `
+    :host{all:initial;position:fixed;bottom:20px;right:20px;z-index:2147483000;font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#18243a;--accent:#5968e8;--surface:#fff;--wash:#f5f7fb;--line:#e1e6ef;--muted:#596579;--ink:#18243a;--bubble:#eef2f8;--on-accent:#fff}
+    :host([data-position="bottom-left"]){left:20px;right:auto}
+    :host([data-dark]){--surface:#172134;--wash:#111b2c;--line:#35445b;--muted:#b9c6da;--ink:#f1f4fa;--bubble:#28374d;color:var(--ink)}
+    *,*::before,*::after{box-sizing:border-box} [hidden]{display:none!important}
+    button,input,textarea{font:inherit} button{cursor:pointer} button:disabled{opacity:.6;cursor:default} button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+    .icon{width:20px;height:20px;flex:none;display:inline-block;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .launch,.send{background:var(--accent);color:var(--on-accent);border:0;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:9px;transition:transform .18s,filter .18s}
+    .launch{border-radius:999px;min-height:54px;padding:0 20px;box-shadow:0 8px 25px #12213b40;float:right;max-width:calc(100vw - 32px)} :host([data-position="bottom-left"]) .launch{float:left}
+    .launch:hover,.send:hover{filter:brightness(.95);transform:translateY(-1px)}
+    .panel{width:min(400px,calc(100vw - 40px));height:min(650px,calc(100dvh - 96px));min-height:0;display:flex;flex-direction:column;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:22px;box-shadow:0 20px 60px #14213b38,0 3px 12px #14213b15;overflow:hidden;margin-bottom:12px;animation:arrive .22s ease-out}
+    @keyframes arrive{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+    header{padding:19px 17px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;gap:12px;flex:none}
+    .brand{width:44px;height:44px;border:1px solid currentColor;border-radius:15px;display:grid;place-items:center;flex:none}.brand .icon{width:25px;height:25px}
+    .heading{flex:1;min-width:0} h2{font-size:16px;line-height:1.3;margin:0;font-weight:750;overflow-wrap:anywhere} header p{font-size:12px;margin:4px 0 0;overflow-wrap:anywhere;opacity:.95}
+    .close{color:inherit;background:transparent;border:0;border-radius:9px;width:34px;height:34px;display:grid;place-items:center;flex:none}.close:hover{background:#0002}
+    .conversation-shell{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;overscroll-behavior:contain;background:var(--wash)}
+    .messages{overflow:auto;flex:1;min-height:0;padding:18px 16px;display:flex;flex-direction:column;gap:14px;overscroll-behavior:contain;scrollbar-width:thin}
+    .welcome{padding:6px 0 2px}.welcome strong{display:block;font-size:19px;font-weight:750;letter-spacing:-.4px;margin:0 0 5px}.welcome p{color:var(--muted);margin:0;font-size:13px}
+    .bubble{padding:11px 14px;border-radius:15px 15px 15px 5px;background:var(--bubble);max-width:91%;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
+    .bubble.customer{align-self:flex-end;background:var(--accent);color:var(--on-accent);border-radius:15px 15px 5px 15px}.speaker{display:block;font-size:10px;font-weight:750;margin-bottom:4px;color:inherit;opacity:.85;letter-spacing:.15px}.stamp{display:block;text-align:right;font-size:10px;opacity:.8;margin-top:4px}
+    .status{font-size:12px;color:var(--muted);margin:0;padding:9px 14px;overflow-wrap:anywhere;background:var(--surface);border-top:1px solid var(--line);flex:none}.status:empty{display:none}.status[data-kind="pending"]{background:#fff5db;color:#704309}.status[data-kind="error"]{background:#fff0f0;color:#9f2531}:host([data-dark]) .status[data-kind="pending"]{background:#423317;color:#ffe2a0}:host([data-dark]) .status[data-kind="error"]{background:#482631;color:#ffd4da}
+    form{padding:15px 16px 12px;background:var(--surface);border-top:1px solid var(--line);display:grid;gap:11px;flex:none} label{display:grid;gap:5px;font-size:12px;font-weight:650} .intro{font-size:12px;color:var(--muted);margin:0}.identity{display:grid;gap:10px}
+    input,textarea{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:10px 12px;resize:vertical;min-height:42px;outline:none;transition:border-color .15s}input::placeholder,textarea::placeholder{color:var(--muted);opacity:.85} input:focus,textarea:focus{border-color:var(--accent)} textarea{max-height:100px;min-height:66px}
+    .send{border-radius:11px;min-height:44px;padding:0 16px;width:100%}.send .icon{width:17px;height:17px}
+    .meta{display:flex;align-items:center;justify-content:center;gap:6px;font-size:10px;color:var(--muted);background:var(--surface);padding:7px 12px 10px;flex:none}.meta .icon{width:13px;height:13px}
+    .reset{background:var(--surface);border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px;font-size:11px;padding:5px 12px;flex:none}.reset:hover{color:var(--ink)}
+    .panel[data-active] form{grid-template-columns:minmax(0,1fr) 46px;gap:8px;align-items:end;padding:10px 12px}.panel[data-active] form textarea{min-height:46px;max-height:92px;resize:none}.panel[data-active] .message-label>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.panel[data-active] .send{width:46px;height:46px;padding:0}.panel[data-active] .send span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+    .panel:not([data-active]) .messages{flex:0 0 auto;overflow:visible;padding-bottom:15px}.panel:not([data-active]) .conversation-shell{background:var(--surface)}.panel:not([data-active]) .status{position:sticky;top:0;z-index:1}
+    @media(max-width:480px){:host{bottom:12px;right:12px}:host([data-position="bottom-left"]){left:12px;right:auto}.panel{width:calc(100vw - 24px);height:min(650px,calc(100dvh - 82px));border-radius:18px;margin-bottom:8px}.launch{min-height:48px}header{padding:15px 13px}.messages{padding:14px 12px}form{padding:12px}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  `);
+  shadow.append(style);
+  let config, session = null, busy = false, open = false, poll = null, conversationStatus = 'open';
   let messages = [];
-  let conversationId = null;
-  let sessionId = null;
-  let config = null;
-  let unreadCount = 0;
-  let isTyping = false;
-
-  // DOM elements
-  let widgetContainer = null;
-  let widgetButton = null;
-  let widgetPanel = null;
-  let messageList = null;
-  let messageInput = null;
-  let unreadBadge = null;
-
-  // API base URL
-  const apiBase = `${window.location.origin}/api`;
-
-  // Initialize widget
-  async function init() {
+  const launch = button('', 'launch'); const launchText=el('span','Chat with us'); launch.append(icon('chat'),launchText); launch.setAttribute('aria-expanded','false');
+  const panel = el('section', null, 'panel'); panel.hidden = true; panel.id='copilot-chat-panel'; launch.setAttribute('aria-controls',panel.id); panel.setAttribute('role','region'); panel.setAttribute('aria-label','Customer support chat');
+  const header = el('header'); const brand=el('div',null,'brand');brand.append(icon('chat'));const heading = el('div',null,'heading'); const title = el('h2','Customer support'); const subtitle = el('p'); heading.append(title,subtitle); const close = button('','close');close.append(icon('close')); close.setAttribute('aria-label','Close chat'); header.append(brand,heading,close);
+  const shell=el('div',null,'conversation-shell');
+  const log = el('div',null,'messages'); log.setAttribute('role','log'); log.setAttribute('aria-live','polite');
+  const status = el('p',null,'status'); status.setAttribute('role','status');
+  const form = el('form');
+  function field(labelText, control) { const label = el('label');label.append(el('span',labelText),control); return label; }
+  const name = el('input'); name.autocomplete = 'name'; name.maxLength = 100; name.required = true; name.placeholder='Your full name';
+  const email = el('input'); email.type = 'email'; email.autocomplete = 'email'; email.maxLength = 254;email.placeholder='you@example.com';
+  const nameLabel = field('Full name',name), emailLabel = field('Email address',email);
+  const identity=el('div',null,'identity');identity.append(el('p','Tell us a little about yourself to start a conversation.','intro'),nameLabel,emailLabel);
+  const message = el('textarea'); message.maxLength = 2000; message.rows = 2; message.required = true;message.placeholder='How can we help you?';
+  const messageLabel=field('Your message',message);messageLabel.className='message-label';
+  const send = el('button',null,'send');send.type='submit';const sendText=el('span','Start conversation');send.append(sendText,icon('send'));
+  const reset = button('Start a new conversation','reset'); reset.hidden = true;
+  const meta=el('div',null,'meta');meta.append(icon('shield'),el('span','Powered by AI Support Copilot'));
+  form.append(identity,messageLabel,send);shell.append(log,status,form);panel.append(header,shell,reset,meta); shadow.append(panel,launch);
+  launch.disabled = true;
+  function remember(value) { session = value; try { if (value) sessionStorage.setItem(storageKey,JSON.stringify(value)); else sessionStorage.removeItem(storageKey); } catch {} }
+  function restore() { try { const v=JSON.parse(sessionStorage.getItem(storageKey)||'null'); if (v && /^[a-f0-9]{24}$/.test(v.id) && /^[a-f0-9]{64}$/.test(v.token)) session=v; } catch {} }
+  async function request(path, init={}) {
+    const headers = {'Accept':'application/json'};
+    if (init.body) headers['Content-Type']='application/json';
+    if (session) headers.Authorization=`Bearer ${session.token}`;
+    const r=await fetch(base+path,{...init,headers,mode:'cors',credentials:'omit',cache:'no-store'});
+    const body=await r.json().catch(()=>({}));
+    if (!r.ok) { const e=new Error(body.error?.message || `Support service unavailable (${r.status})`); e.status=r.status; throw e; }
+    return body;
+  }
+  function setStatus(value,kind='') { status.textContent=value; status.dataset.kind=kind; }
+  function render() {
+    const oldScroll = log.scrollHeight-log.scrollTop-log.clientHeight;
+    const previous = log.dataset.ids;
+    const ids = messages.map(m=>m.id).join('|');
+    if (previous !== ids || (!session && !messages.length)) {
+      log.replaceChildren();
+      if (!session) { const welcome=el('div',null,'welcome'); welcome.append(el('strong','How can we help?'),el('p','Ask a question or get help from our support team.'));log.append(welcome); }
+      const greeting=el('div',config?.greetingMessage || 'Hi! How can we help?','bubble'); log.append(greeting);
+      for(const m of messages) {
+        const bubble=el('div',null,`bubble ${m.senderType==='customer'?'customer':''}`);
+        if (config?.showAgentAvatar !== false || m.senderType==='customer') bubble.append(el('span',m.senderType==='customer'?'You':m.senderType==='agent'?'Support team':'AI assistant','speaker'));
+        bubble.append(document.createTextNode(m.content)); const at=new Date(m.createdAt);if(!Number.isNaN(at.getTime()))bubble.append(el('time',at.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),'stamp'));log.append(bubble);
+      }
+      log.dataset.ids=ids; if (oldScroll<100 || previous===undefined) log.scrollTop=log.scrollHeight;
+    }
+    const wasActive=panel.hasAttribute('data-active');identity.hidden=!!session;panel.toggleAttribute('data-active',!!session);if(session&&!wasActive)requestAnimationFrame(()=>{log.scrollTop=log.scrollHeight});emailLabel.querySelector('span').textContent=config?.requireEmail?'Email address':'Email address (optional)';
+    name.required=!session; email.required=!session && !!config?.requireEmail;
+    reset.hidden=!session; reset.disabled=busy;
+    const closed=conversationStatus==='closed'; send.disabled=busy || closed || !config; message.disabled=busy || closed || !config;
+    sendText.textContent=busy?'Sending…':session?'Send message':'Start conversation';send.setAttribute('aria-label',sendText.textContent);message.placeholder=session?'Write a message…':'How can we help you?';
+  }
+  function apply(data) { messages=Array.isArray(data.messages)?data.messages:[]; conversationStatus=data.conversation.status; render(); setStatus(conversationStatus==='pending'?'Your conversation is in the human support queue.':conversationStatus==='closed'?'Conversation closed. Start a new one if needed.':'',conversationStatus==='pending'?'pending':''); }
+  async function sync() {
+    if (!session || busy || !open || document.hidden || syncing) return;
+    const current=session, version=epoch; syncing=true;
+    try { const data=await request(`/conversations/${current.id}`); if (session===current && !busy && version===epoch) apply(data); }
+    catch(e) { if(session===current && !busy && version===epoch) setStatus(e.status===401?'Session expired. Start a new conversation to continue.':'Unable to refresh chat. Please retry later.','error'); }
+    finally { syncing=false; }
+  }
+  let syncing=false, epoch=0;
+  function toggle(value) { open=value; panel.hidden=!value; launch.setAttribute('aria-expanded',String(value)); if(value){ render(); (session?message:name).focus(); void sync(); if(!poll) poll=setInterval(sync,12000); } else { clearInterval(poll); poll=null; launch.focus(); } }
+  launch.addEventListener('click',()=>toggle(!open)); close.addEventListener('click',()=>toggle(false));
+  panel.addEventListener('keydown',e=>{ if(e.key==='Escape') toggle(false); });
+  reset.addEventListener('click',()=>{ if(busy || !confirm('Start a new conversation? This browser will lose access to the previous visitor session.')) return; remember(null); messages=[]; conversationStatus='open'; delete log.dataset.ids; setStatus(''); render(); name.focus(); });
+  form.addEventListener('submit',async e=>{
+    e.preventDefault(); if(busy || !config || !message.value.trim() || conversationStatus==='closed')return;
+    busy=true; epoch++; render(); setStatus('Sending your message…');
     try {
-      // Load session ID from localStorage
-      sessionId = localStorage.getItem(`aisc_session_${workspaceId}`);
-      if (!sessionId) {
-        sessionId = generateSessionId();
-        localStorage.setItem(`aisc_session_${workspaceId}`, sessionId);
-      }
-
-      // Fetch widget config
-      config = await fetchWidgetConfig();
-
-      // Create widget DOM
-      createWidgetDOM();
-
-      // Load existing conversation if any
-      conversationId = localStorage.getItem(`aisc_conversation_${workspaceId}`);
-      if (conversationId) {
-        await loadConversation(conversationId);
-      } else {
-        showGreeting();
-      }
-
-      // Add event listeners
-      attachEventListeners();
-
-      console.log('[AI Support Copilot] Widget initialized for workspace:', workspaceId);
-    } catch (error) {
-      console.error('[AI Support Copilot] Failed to initialize widget:', error);
-      showError('Unable to load chat widget. Please refresh the page.');
-    }
-  }
-
-  function generateSessionId() {
-    return 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-  }
-
-  async function fetchWidgetConfig() {
-    const response = await fetch(`${apiBase}/workspaces/${workspaceId}/widget/config`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.error?.message || 'Failed to load widget configuration');
-    }
-
-    return response.json();
-  }
-
-  function createWidgetDOM() {
-    // Create container
-    widgetContainer = document.createElement('div');
-    widgetContainer.id = 'aisc-widget-container';
-    widgetContainer.style.cssText = `
-      position: fixed;
-      ${config.position === 'bottom-left' ? 'left: 20px;' : 'right: 20px;'}
-      bottom: 20px;
-      z-index: 999999;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    `;
-
-    // Create toggle button
-    widgetButton = document.createElement('button');
-    widgetButton.id = 'aisc-widget-button';
-    widgetButton.setAttribute('aria-label', 'Open chat');
-    widgetButton.style.cssText = `
-      width: 60px;
-      height: 60px;
-      border-radius: 50%;
-      border: none;
-      background: ${config.primaryColor};
-      color: white;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-      transition: transform 0.2s, box-shadow 0.2s;
-    `;
-    widgetButton.innerHTML = `
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-      </svg>
-    `;
-
-    // Unread badge
-    unreadBadge = document.createElement('span');
-    unreadBadge.id = 'aisc-unread-badge';
-    unreadBadge.style.cssText = `
-      position: absolute;
-      top: -4px;
-      right: -4px;
-      min-width: 18px;
-      height: 18px;
-      padding: 0 4px;
-      background: #ef4444;
-      color: white;
-      font-size: 11px;
-      font-weight: 600;
-      border-radius: 9px;
-      display: none;
-      align-items: center;
-      justify-content: center;
-    `;
-    widgetButton.appendChild(unreadBadge);
-
-    // Create panel (hidden initially)
-    widgetPanel = document.createElement('div');
-    widgetPanel.id = 'aisc-widget-panel';
-    widgetPanel.style.cssText = `
-      position: absolute;
-      ${config.position === 'bottom-left' ? 'left: 0;' : 'right: 0;'}
-      bottom: 70px;
-      width: 360px;
-      max-height: 500px;
-      background: white;
-      border-radius: 12px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
-      display: none;
-      flex-direction: column;
-      overflow: hidden;
-      border: 1px solid #e5e7eb;
-    `;
-
-    // Panel header
-    const header = document.createElement('div');
-    header.style.cssText = `
-      padding: 16px;
-      background: ${config.primaryColor};
-      color: white;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    `;
-    header.innerHTML = `
-      <div>
-        <div style="font-weight: 600; font-size: 14px;">${escapeHtml(config.title)}</div>
-        <div style="font-size: 12px; opacity: 0.9;">${escapeHtml(config.subtitle)}</div>
-      </div>
-      <button id="aisc-close-btn" style="
-        background: none;
-        border: none;
-        color: white;
-        cursor: pointer;
-        padding: 4px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      ">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-      </button>
-    `;
-
-    // Message list
-    messageList = document.createElement('div');
-    messageList.id = 'aisc-message-list';
-    messageList.style.cssText = `
-      flex: 1;
-      overflow-y: auto;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      max-height: 300px;
-    `;
-
-    // Typing indicator
-    const typingIndicator = document.createElement('div');
-    typingIndicator.id = 'aisc-typing-indicator';
-    typingIndicator.style.cssText = `
-      padding: 8px 16px;
-      display: none;
-      color: #6b7280;
-      font-size: 13px;
-      font-style: italic;
-    `;
-    typingIndicator.textContent = 'AI is typing...';
-
-    // Input area
-    const inputArea = document.createElement('div');
-    inputArea.style.cssText = `
-      padding: 12px 16px;
-      border-top: 1px solid #e5e7eb;
-      display: flex;
-      gap: 8px;
-    `;
-    inputArea.innerHTML = `
-      <textarea
-        id="aisc-message-input"
-        placeholder="Type a message..."
-        style="
-          flex: 1;
-          min-height: 44px;
-          max-height: 120px;
-          padding: 10px 12px;
-          border: 1px solid #e5e7eb;
-          border-radius: 8px;
-          font-size: 14px;
-          font-family: inherit;
-          resize: vertical;
-          outline: none;
-        "
-        aria-label="Type your message"
-      ></textarea>
-      <button
-        id="aisc-send-btn"
-        style="
-          width: 44px;
-          height: 44px;
-          border-radius: 8px;
-          border: none;
-          background: ${config.primaryColor};
-          color: white;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        "
-        aria-label="Send message"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="22" y1="2" x2="11" y2="13"></line>
-          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-        </svg>
-      </button>
-    `;
-
-    // Assemble panel
-    widgetPanel.appendChild(header);
-    widgetPanel.appendChild(messageList);
-    widgetPanel.appendChild(typingIndicator);
-    widgetPanel.appendChild(inputArea);
-
-    // Add to container
-    widgetContainer.appendChild(widgetButton);
-    widgetContainer.appendChild(widgetPanel);
-
-    // Add to page
-    document.body.appendChild(widgetContainer);
-
-    // Get references
-    messageInput = document.getElementById('aisc-message-input');
-  }
-
-  function attachEventListeners() {
-    // Toggle button
-    widgetButton.addEventListener('click', toggleWidget);
-
-    // Close button
-    document.getElementById('aisc-close-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeWidget();
-    });
-
-    // Send button
-    document.getElementById('aisc-send-btn').addEventListener('click', sendMessage);
-
-    // Enter to send, Shift+Enter for newline
-    messageInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
-      }
-    });
-
-    // Auto-resize textarea
-    messageInput.addEventListener('input', () => {
-      messageInput.style.height = 'auto';
-      messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + 'px';
-    });
-
-    // Close on outside click
-    document.addEventListener('click', (e) => {
-      if (isOpen && !widgetContainer.contains(e.target)) {
-        closeWidget();
-      }
-    });
-  }
-
-  function toggleWidget() {
-    if (isOpen) {
-      closeWidget();
-    } else {
-      openWidget();
-    }
-  }
-
-  function openWidget() {
-    isOpen = true;
-    widgetPanel.style.display = 'flex';
-    widgetButton.style.transform = 'scale(0.9)';
-    setTimeout(() => widgetButton.style.transform = '', 150);
-    messageInput?.focus();
-    unreadCount = 0;
-    updateUnreadBadge();
-  }
-
-  function closeWidget() {
-    isOpen = false;
-    widgetPanel.style.display = 'none';
-  }
-
-  function updateUnreadBadge() {
-    if (unreadCount > 0 && !isOpen) {
-      unreadBadge.textContent = unreadCount > 9 ? '9+' : unreadCount;
-      unreadBadge.style.display = 'flex';
-    } else {
-      unreadBadge.style.display = 'none';
-    }
-  }
-
-  async function loadConversation(id) {
-    try {
-      const response = await fetch(`${apiBase}/workspaces/${workspaceId}/widget/conversations/${id}`, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'omit',
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to load conversation');
-      }
-
-      const data = await response.json();
-      messages = data.messages || [];
-      renderMessages();
-      scrollToBottom();
-    } catch (error) {
-      console.error('[AI Support Copilot] Failed to load conversation:', error);
-      // If conversation not found, clear and start fresh
-      localStorage.removeItem(`aisc_conversation_${workspaceId}`);
-      conversationId = null;
-      showGreeting();
-    }
-  }
-
-  function showGreeting() {
-    addMessage({
-      senderType: 'assistant',
-      content: config.greetingMessage,
-      createdAt: new Date().toISOString(),
-    });
-  }
-
-  function renderMessages() {
-    messageList.innerHTML = '';
-    messages.forEach(msg => addMessageToDOM(msg));
-    scrollToBottom();
-  }
-
-  function addMessageToDOM(msg) {
-    const isCustomer = msg.senderType === 'customer';
-    const isSystem = msg.senderType === 'system';
-
-    const wrapper = document.createElement('div');
-    wrapper.style.cssText = `
-      display: flex;
-      ${isCustomer ? 'justify-content: flex-end;' : 'justify-content: flex-start;'}
-      max-width: 85%;
-    `;
-
-    const bubble = document.createElement('div');
-    bubble.style.cssText = `
-      padding: 10px 14px;
-      border-radius: ${isCustomer ? '16px 16px 4px 16px' : '16px 16px 16px 4px'};
-      font-size: 13px;
-      line-height: 1.5;
-      ${isCustomer
-        ? `background: ${config.primaryColor}; color: white;`
-        : isSystem
-          ? 'background: #f3f4f6; color: #6b7280; font-style: italic;'
-          : 'background: #f3f4f6; color: #1f2937;'
-      }
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-    `;
-    bubble.textContent = msg.content;
-
-    // Add timestamp
-    const time = document.createElement('div');
-    time.style.cssText = `
-      font-size: 10px;
-      color: ${isCustomer ? 'rgba(255,255,255,0.7)' : '#9ca3af'};
-      margin-top: 4px;
-      text-align: ${isCustomer ? 'right' : 'left'};
-    `;
-    time.textContent = formatTime(msg.createdAt);
-    bubble.appendChild(time);
-
-    wrapper.appendChild(bubble);
-    messageList.appendChild(wrapper);
-  }
-
-  function addMessage(msg) {
-    messages.push(msg);
-    addMessageToDOM(msg);
-    scrollToBottom();
-
-    if (!isOpen && msg.senderType !== 'customer') {
-      unreadCount++;
-      updateUnreadBadge();
-    }
-  }
-
-  async function sendMessage() {
-    const content = messageInput.value.trim();
-    if (!content || isTyping) return;
-
-    // Add customer message immediately
-    const customerMsg = {
-      senderType: 'customer',
-      content,
-      createdAt: new Date().toISOString(),
-    };
-    addMessage(customerMsg);
-    messageInput.value = '';
-    messageInput.style.height = 'auto';
-
-    // Show typing indicator
-    isTyping = true;
-    document.getElementById('aisc-typing-indicator').style.display = 'block';
-    scrollToBottom();
-
-    try {
-      let response;
-      if (conversationId) {
-        response = await fetch(`${apiBase}/workspaces/${workspaceId}/widget/conversations/${conversationId}/messages`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'omit',
-          body: JSON.stringify({ content }),
-        });
-      } else {
-        response = await fetch(`${apiBase}/workspaces/${workspaceId}/widget/conversations`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'omit',
-          body: JSON.stringify({
-            customer: {
-              displayName: 'Website Visitor',
-              email: null,
-              externalId: sessionId,
-            },
-            initialMessage: content,
-          }),
-        });
-      }
-
-      isTyping = false;
-      document.getElementById('aisc-typing-indicator').style.display = 'none';
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.error?.message || 'Failed to send message');
-      }
-
-      const data = await response.json();
-
-      // Store conversation ID
-      if (!conversationId && data.conversation?._id) {
-        conversationId = data.conversation._id;
-        localStorage.setItem(`aisc_conversation_${workspaceId}`, conversationId);
-      }
-
-      // Add AI response if present
-      if (data.aiMessage) {
-        addMessage(data.aiMessage);
-      } else if (data.messages) {
-        data.messages.forEach(m => {
-          if (m.senderType !== 'customer') addMessage(m);
-        });
-      }
-
-    } catch (error) {
-      isTyping = false;
-      document.getElementById('aisc-typing-indicator').style.display = 'none';
-      console.error('[AI Support Copilot] Failed to send message:', error);
-      addMessage({
-        senderType: 'system',
-        content: 'Failed to send message. Please try again.',
-        createdAt: new Date().toISOString(),
-      });
-    }
-  }
-
-  function scrollToBottom() {
-    requestAnimationFrame(() => {
-      messageList.scrollTop = messageList.scrollHeight;
-    });
-  }
-
-  function formatTime(isoString) {
-    const date = new Date(isoString);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  }
-
-  function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-  }
-
-  function showError(message) {
-    if (widgetContainer) {
-      widgetContainer.innerHTML = `
-        <div style="padding: 16px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; color: #991b1b; font-size: 13px;">
-          ${escapeHtml(message)}
-        </div>
-      `;
-    }
-  }
-
-  // Initialize when DOM is ready
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+      const text=message.value.trim();
+      const data=session?await request(`/conversations/${session.id}/messages`,{method:'POST',body:JSON.stringify({content:text})}):await request('/conversations',{method:'POST',body:JSON.stringify({customer:{displayName:name.value.trim(),email:email.value.trim()||null},initialMessage:text})});
+      if(!session) remember({id:data.conversation.id,token:data.visitorToken});
+      message.value=''; apply(data);
+    } catch(e) { setStatus(e.status===401?'Session expired. Start a new conversation.':`${e.message}. A message may already have been received; check before retrying.`,'error'); }
+    finally { busy=false; render(); if(open && session && conversationStatus!=='closed')message.focus(); }
+  });
+  request('/config').then(c=>{
+    config=c; restore();
+    host.dataset.position=c.position==='bottom-left'?'bottom-left':'bottom-right';
+    if(/^#[a-fA-F0-9]{6}$/.test(c.primaryColor)){host.style.setProperty('--accent',c.primaryColor);host.style.setProperty('--on-accent',contrast(c.primaryColor));}
+    const dark=c.theme==='dark'||(c.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); if(dark)host.setAttribute('data-dark','');
+    title.textContent=c.title||'Customer support'; subtitle.textContent=c.subtitle||''; launchText.textContent=c.title||'Chat with us'; launch.disabled=false; render();
+  }).catch(()=>{ host.remove(); });
 })();

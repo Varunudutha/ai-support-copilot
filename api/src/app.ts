@@ -22,13 +22,19 @@ import { AppError } from './utils/appError.js'
 export const app = express()
 
 app.disable('x-powered-by')
+app.set('trust proxy', env.TRUST_PROXY_HOPS)
 app.use(helmet())
-app.use(cors({
+const dashboardCors = cors({
   origin: env.FRONTEND_ORIGIN,
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Workspace-Id'],
-}))
+})
+app.use((request, response, next) => {
+  // Public widget CORS is checked against the workspace's exact origin allowlist.
+  if (/^\/api\/workspaces\/[^/]+\/widget(?:\/|$)/i.test(request.path)) return next()
+  dashboardCors(request, response, next)
+})
 app.use(express.json({ limit: '1mb' }))
 app.use(cookieParser())
 

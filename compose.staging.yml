@@ -9,12 +9,17 @@ services:
         condition: service_healthy
   api:
     build: ./api
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     environment:
       NODE_ENV: development
       PORT: 4000
       MONGODB_URI: ${MONGODB_URI:?Set an Atlas connection string in .env.staging}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set a random secret in .env.staging}
       FRONTEND_ORIGIN: http://localhost:8080
+      PUBLIC_WIDGET_ENABLED: "true"
+      TRUST_PROXY_HOPS: "1"
       COOKIE_SECURE: "false"
       COOKIE_SAME_SITE: lax
       AI_SERVICE_URL: http://ai-service:8000

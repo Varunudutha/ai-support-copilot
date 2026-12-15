@@ -114,7 +114,7 @@ export const listConversations = asyncHandler(async (request: Request, response:
   })
 })
 
-async function generateConversationReply(
+export async function generateConversationReply(
   workspaceId: string,
   conversationId: string,
   content: string,
