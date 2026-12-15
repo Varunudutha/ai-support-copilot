@@ -5,7 +5,6 @@ import { LoginPage, RegisterPage, WorkspaceOnboardingPage } from './components/a
 import {
   Activity,
   ArrowUpRight,
-  Bell,
   BookOpen,
   Bot,
   Building2,
@@ -39,6 +38,7 @@ import { PageErrorBoundary } from './components/dashboard/PageErrorBoundary'
 import { SupportTicketsPage } from './components/dashboard/SupportTicketsPage'
 import { TeamMembersPage } from './components/dashboard/TeamMembersPage'
 import { WorkspaceSettingsPage } from './components/dashboard/WorkspaceSettingsPage'
+import { NotificationCenter } from './components/dashboard/NotificationCenter'
 import './conversations.css'
 import './customers.css'
 
@@ -173,17 +173,7 @@ function Header({ search, setSearch, onMenu, onNotifications, notificationsOpen,
           <input value={search} onChange={(event: ReactChangeEvent<HTMLInputElement>) => setSearch(event.target.value)} placeholder="Search recent conversations..." aria-label="Search recent conversations" />
         </label>}
         <button className="icon-button topbar-help" aria-label="Help center" onClick={onHelp}><CircleHelp size={18} /></button>
-        <div className="notification-wrap">
-          <button className={`icon-button notification-button ${notificationsOpen ? 'icon-button-selected' : ''}`} onClick={onNotifications} aria-label="Notifications">
-            <Bell size={18} />
-          </button>
-          {notificationsOpen && (
-            <div className="notification-popover">
-              <div className="popover-heading"><strong>Notifications</strong></div>
-              <p style={{ padding: 16 }}>Notification history is not connected yet.</p>
-            </div>
-          )}
-        </div>
+        <NotificationCenter open={notificationsOpen} onToggle={onNotifications}/>
         <div className="account-menu-wrap">
           <button
             type="button"

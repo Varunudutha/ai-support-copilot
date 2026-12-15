@@ -12,6 +12,7 @@ import { canAssignTicket, canEditTicket, canTransitionTicket, escapeTicketSearch
 import { AppError } from '../utils/appError.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { publishWebhook } from '../services/webhookDelivery.js'
+import { publishNotification } from '../services/notificationService.js'
 
 const objectId = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid identifier')
 const createSchema = z.object({
@@ -114,6 +115,7 @@ export const createTicket = asyncHandler(async (request, response) => {
     activity: [{ actorId: actor.id, actorName: actor.fullName, at: new Date(), kind: 'created', message: assignee ? `Ticket created and assigned to ${assignee}` : 'Ticket created without an assignee' }],
   })
   await publishWebhook(workspace.id, 'ticket.created', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+  await publishNotification(workspace.id, 'ticket.created', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
   response.status(201).json({ ticket })
 })
 
@@ -155,6 +157,7 @@ export const updateTicket = asyncHandler(async (request, response) => {
   }, { new: true, runValidators: true }).lean()
   if (!ticket) throw new AppError('Ticket changed. Refresh and try again.', 409, 'TICKET_CONFLICT')
   await publishWebhook(workspace.id, 'ticket.updated', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+  await publishNotification(workspace.id, 'ticket.updated', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
   response.json({ ticket })
 })
 
@@ -210,6 +213,7 @@ export const convertConversationTicket = asyncHandler(async (request, response) 
       activity: [{ actorId: actor.id, actorName: actor.fullName, at: new Date(), kind: 'created', message: `Created from conversation ${conversationId}. Original conversation retained.` }],
     })
     await publishWebhook(workspace.id, 'ticket.created', { ticketId: String(ticket._id), status: ticket.status, priority: ticket.priority })
+    await publishNotification(workspace.id, 'ticket.created', String(ticket._id), String(ticket.revision), ticket.assignedTo ? String(ticket.assignedTo) : null)
     response.status(201).json({ ticket, created: true })
   } catch (error) {
     if (!isDuplicateTicketError(error)) throw error

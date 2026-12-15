@@ -30,6 +30,7 @@ const workspaceSettingsSchema = new Schema({
   notifyConversationResolved: { type: Boolean, default: true },
   notifyCustomerSatisfaction: { type: Boolean, default: true },
   notifyAiFeedback: { type: Boolean, default: true },
+  notifyTicketActivity: { type: Boolean, default: true },
   notifyDailyDigest: { type: Boolean, default: false },
   notifyWeeklyReport: { type: Boolean, default: false },
 
@@ -235,6 +236,7 @@ const userNotificationPreferenceSchema = new Schema({
   inAppConversationResolved: { type: Boolean, default: true },
   inAppCustomerSatisfaction: { type: Boolean, default: true },
   inAppAiFeedback: { type: Boolean, default: true },
+  inAppTicketActivity: { type: Boolean, default: true },
   // Push notifications (future)
   pushNewConversation: { type: Boolean, default: false },
   pushConversationAssigned: { type: Boolean, default: false },

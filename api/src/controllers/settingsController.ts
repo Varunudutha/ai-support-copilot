@@ -36,6 +36,7 @@ const workspaceSettingsSchema = z.object({
   notifyConversationResolved: z.boolean().optional(),
   notifyCustomerSatisfaction: z.boolean().optional(),
   notifyAiFeedback: z.boolean().optional(),
+  notifyTicketActivity: z.boolean().optional(),
   notifyDailyDigest: z.boolean().optional(),
   notifyWeeklyReport: z.boolean().optional(),
 
@@ -150,6 +151,7 @@ export const getWorkspaceSettings = asyncHandler(async (request: Request, respon
       notifyConversationResolved: true,
       notifyCustomerSatisfaction: true,
       notifyAiFeedback: true,
+      notifyTicketActivity: true,
       notifyDailyDigest: false,
       notifyWeeklyReport: false,
       sessionTimeoutMinutes: 480,
@@ -542,6 +544,7 @@ export const getUserNotificationPreferences = asyncHandler(async (request: Reque
       inAppConversationResolved: true,
       inAppCustomerSatisfaction: true,
       inAppAiFeedback: true,
+      inAppTicketActivity: true,
       pushNewConversation: false,
       pushConversationAssigned: false,
       pushConversationEscalated: false,

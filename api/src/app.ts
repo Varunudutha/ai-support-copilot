@@ -7,6 +7,7 @@ import { env } from './config/env.js'
 import authRoutes from './routes/authRoutes.js'
 import workspaceRoutes from './routes/workspaceRoutes.js'
 import ticketRoutes from './routes/ticketRoutes.js'
+import notificationRoutes from './routes/notificationRoutes.js'
 import teamRoutes from './routes/teamRoutes.js'
 import knowledgeDocumentRoutes from './routes/knowledgeDocumentRoutes.js'
 import conversationRoutes from './routes/conversationRoutes.js'
@@ -61,6 +62,7 @@ app.use('/api/workspaces/:workspaceId/analytics', analyticsRoutes)
 app.use('/api/workspaces/:workspaceId/settings', settingsRoutes)
 app.use('/api/workspaces/:workspaceId/team', teamRoutes)
 app.use('/api/workspaces/:workspaceId/tickets', ticketRoutes)
+app.use('/api/workspaces/:workspaceId/notifications', notificationRoutes)
 app.use('/api/workspaces', workspaceRoutes)
 app.use(notFound)
 app.use(errorHandler)

@@ -5,7 +5,7 @@ export const notificationPreferenceKeys = [
   'emailConversationResolved', 'emailCustomerSatisfaction', 'emailAiFeedback',
   'emailDailyDigest', 'emailWeeklyReport', 'inAppNewConversation',
   'inAppConversationAssigned', 'inAppConversationEscalated', 'inAppConversationResolved',
-  'inAppCustomerSatisfaction', 'inAppAiFeedback', 'pushNewConversation',
+  'inAppCustomerSatisfaction', 'inAppAiFeedback', 'inAppTicketActivity', 'pushNewConversation',
   'pushConversationAssigned', 'pushConversationEscalated',
 ] as const
 const allowed = new Set<string>(notificationPreferenceKeys)

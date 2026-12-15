@@ -9,6 +9,7 @@ import { AIConfig } from '../models/AIConfig.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
 import { publishWebhook } from '../services/webhookDelivery.js'
+import { publishNotification } from '../services/notificationService.js'
 import { generateRagAnswer, RAG_NO_ANSWER, type RagAnswer } from '../services/ragService.js'
 import { decideHandoff, HANDOFF_MESSAGE, SERVICE_UNAVAILABLE_MESSAGE } from '../services/aiEscalationPolicy.js'
 
@@ -151,7 +152,7 @@ export async function generateConversationReply(
     // Compare the input snapshot so a concurrent agent action or newer message wins.
     const session = await mongoose.startSession()
     try {
-      return await session.withTransaction(async () => {
+      const reply = await session.withTransaction(async () => {
         const now = new Date()
         const updated = await Conversation.findOneAndUpdate({
           _id: conversationId, workspaceId, status: 'open', assignedTo: null,
@@ -168,6 +169,8 @@ export async function generateConversationReply(
           createdAt: now,
         }).save({ session })
       })
+      if (reply && handoff) await publishNotification(workspaceId, 'conversation.escalated', conversationId, String(reply._id))
+      return reply
     } finally {
       await session.endSession()
     }
@@ -270,6 +273,7 @@ export const createConversation = asyncHandler(async (request: Request, response
     const latest = await Conversation.findOne({ _id: conversation._id, workspaceId: workspace.id }).lean()
 
     await publishWebhook(workspace.id, 'conversation.created', { conversationId: String(conversation._id), channel: 'dashboard' })
+    await publishNotification(workspace.id, 'conversation.created', String(conversation._id), 'created')
     response.status(201).json({
       message: 'Conversation created successfully',
       conversation: (await withCustomers(
@@ -541,6 +545,18 @@ export const updateConversation = asyncHandler(async (request: Request, response
     ).catch(() => undefined)
   }
 
+  const notificationId = String(updatedConversation._id)
+  const notificationVersion = String(updatedConversation.updatedAt.getTime())
+  const notificationAssignee = updatedConversation.assignedTo ? String(updatedConversation.assignedTo) : null
+  if (conversation.status !== updatedConversation.status && updatedConversation.status === 'pending' && !notificationAssignee) {
+    await publishNotification(workspace.id, 'conversation.escalated', notificationId, notificationVersion)
+  }
+  if (notificationAssignee && notificationAssignee !== (conversation.assignedTo ? String(conversation.assignedTo) : null)) {
+    await publishNotification(workspace.id, 'conversation.assigned', notificationId, notificationVersion, notificationAssignee)
+  }
+  if (conversation.status !== 'closed' && updatedConversation.status === 'closed') {
+    await publishNotification(workspace.id, 'conversation.closed', notificationId, notificationVersion, notificationAssignee)
+  }
   response.json({
     message: 'Conversation updated successfully',
     conversation: (await withCustomers(

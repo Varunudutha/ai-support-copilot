@@ -11,6 +11,7 @@ import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
 import { generateConversationReply } from './conversationController.js'
 import { publishWebhook } from '../services/webhookDelivery.js'
+import { publishNotification } from '../services/notificationService.js'
 import { isWidgetOriginAllowed, newVisitorToken, parseVisitorToken, visitorTokenHash, WIDGET_SESSION_MS } from '../services/widgetSecurity.js'
 import { consumeWidgetQuota } from '../services/widgetQuota.js'
 
@@ -87,6 +88,7 @@ export const createPublicConversation = asyncHandler(async (request, response) =
   const snapshot = await Conversation.findOne({ _id: conversationId, workspaceId })
   if (snapshot) await generateConversationReply(workspaceId, String(conversationId), input.initialMessage, snapshot)
   await publishWebhook(workspaceId, 'conversation.created', { conversationId: String(conversationId), channel: 'widget' })
+  await publishNotification(workspaceId, 'conversation.created', String(conversationId), 'created')
   await publicView(response, workspaceId, String(conversationId), 201, token)
 })
 
