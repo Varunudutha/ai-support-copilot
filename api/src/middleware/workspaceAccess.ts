@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import type { RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { workspaceQuotaKey } from '../services/securityPolicy.js'
+import { attachWorkspaceAudit } from './workspaceAudit.js'
 import { authorizeWorkspaceAccess } from '../services/workspaceService.js'
 import type { WorkspaceRole } from '../models/Membership.js'
 import { AppError } from '../utils/appError.js'
@@ -33,6 +34,7 @@ export const requireWorkspaceAccess: RequestHandler = async (request, _response,
       slug: workspace.slug,
       role,
     }
+    attachWorkspaceAudit(request, _response)
     return workspaceLimiter(request, _response, next)
   } catch (error) {
     next(error)

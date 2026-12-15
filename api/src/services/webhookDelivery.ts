@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import type { Types } from 'mongoose'
 import { env } from '../config/env.js'
 import { WebhookEndpoint, WebhookDeliveryLog } from '../models/Settings.js'
 import { Workspace } from '../models/Workspace.js'
 import { deliverWebhook } from './webhookTransport.js'
 import { retryWebhook, type WebhookEvent } from './webhookSecurity.js'
 
-export async function enqueueWebhook(workspaceId: string, endpoint: { _id: unknown; url?: string | null; maxDeliveryAttempts?: number | null; retryIntervalMinutes?: number | null }, event: WebhookEvent | 'webhook.test', data: Record<string, string>) {
+export async function enqueueWebhook(workspaceId: string, endpoint: { _id: Types.ObjectId; url?: string | null; maxDeliveryAttempts?: number | null; retryIntervalMinutes?: number | null }, event: WebhookEvent | 'webhook.test', data: Record<string, string>) {
   if (!endpoint.url) throw new Error('Missing webhook destination')
   return WebhookDeliveryLog.create({ workspaceId, webhookId: endpoint._id, event, payload: { event, timestamp: new Date().toISOString(), workspaceId, data }, targetUrl: endpoint.url, attempt: 0, status: 'pending', nextAttemptAt: new Date(), maxAttempts: endpoint.maxDeliveryAttempts ?? 3, retryMinutes: endpoint.retryIntervalMinutes ?? 5 })
 }

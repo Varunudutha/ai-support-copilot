@@ -85,9 +85,8 @@ const aiConfigSchema = new Schema({
   },
 })
 
-aiConfigSchema.pre('save', function (next) {
+aiConfigSchema.pre('save', function () {
   this.updatedAt = new Date()
-  next()
 })
 
 export type AIConfigDocument = InferSchemaType<typeof aiConfigSchema>

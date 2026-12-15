@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { RefreshCw, Save, ShieldCheck, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import './workspace-settings.css'
+import { OperationsPanel } from './OperationsPanel'
 import { WebhookSettingsPanel } from './WebhookSettingsPanel'
 
 const generalDefaults = {
@@ -24,7 +25,7 @@ const personalFlags = {
 }
 type General = typeof generalDefaults & typeof workspaceFlags
 type Prefs = typeof personalFlags
-type Tab = 'general' | 'email' | 'branding' | 'notifications' | 'templates' | 'integrations'
+type Tab = 'general' | 'email' | 'branding' | 'notifications' | 'templates' | 'integrations' | 'operations'
 type Template = { _id: string; name: string; subject: string; textContent?: string; isDefault: boolean; isActive: boolean }
 type Inventory = { integrations: { _id: string; name: string; type: string; isActive: boolean }[]; webhooks: { _id: string; name: string; events: string[]; isActive: boolean }[] }
 const defaults: General = { ...generalDefaults, ...workspaceFlags }
@@ -128,7 +129,7 @@ export function WorkspaceSettingsPage() {
     try {await apiRequest(`${base}/email-templates/${t._id}`,{method:'DELETE'});setTemplates(old=>old.filter(x=>x._id!==t._id));if(editing===t._id)setShowDraft(false);setNotice('Template deleted.')}
     catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
-  const tabs: {id:Tab;name:string}[] = admin ? [{id:'general',name:'General'},{id:'email',name:'Email'},{id:'branding',name:'Branding'},{id:'notifications',name:'Notifications'},{id:'templates',name:'Email templates'},{id:'integrations',name:'Integrations'}] : [{id:'notifications',name:'Notifications'}]
+  const tabs: {id:Tab;name:string}[] = admin ? [{id:'general',name:'General'},{id:'email',name:'Email'},{id:'branding',name:'Branding'},{id:'notifications',name:'Notifications'},{id:'templates',name:'Email templates'},{id:'integrations',name:'Integrations'},{id:'operations',name:'Audit & health'}] : [{id:'notifications',name:'Notifications'}]
   function refresh() {if ((dirty || prefsDirty || showDraft) && !window.confirm('Discard unsaved changes?')) return;setRevision(n=>n+1)}
   const workspaceActions = <div className="ws-actions"><button type="button" className="button button-secondary" disabled={!dirty||busy} onClick={()=>{setConfig(saved);setError('');setNotice('')}}>Discard changes</button><button className="button button-primary" disabled={!dirty||busy}><Save size={15}/>{busy?'Saving…':'Save workspace preferences'}</button></div>
   return <section className="ws-settings">
@@ -150,6 +151,7 @@ export function WorkspaceSettingsPage() {
       {admin && tab==='integrations' && inventory && <section className="panel ws-panel"><h2>Integration inventory</h2><p>Read-only metadata (up to 100 records of each type). Credentials, endpoints and signing secrets are not returned by this inventory API. Active flags do not prove a working connection. Provider-specific integrations are not connected yet. Manage signed webhooks above; inventory refreshes with the page.</p><h3>Integrations</h3>{inventory.integrations.length===0 && <p>No integrations configured.</p>}{inventory.integrations.map(i=><div className="ws-list-row" key={i._id}><strong>{i.name}</strong><span>{i.type} · {i.isActive?'Active flag':'Inactive'}</span></div>)}<h3>Webhooks</h3>{inventory.webhooks.length===0 && <p>No webhooks configured.</p>}{inventory.webhooks.map(w=><div className="ws-list-row" key={w._id}><div><strong>{w.name}</strong><small>{w.events.join(', ')}</small></div><span>{w.isActive?'Active flag':'Inactive'}</span></div>)}</section>}
       {!admin && <div className="ws-notice">Workspace-wide settings are restricted to owners and admins. You can edit your own notification preferences.</div>}
       {admin && !config && <div className="panel ws-panel">Workspace settings unavailable. Use Refresh to retry.</div>}
+      {admin && tab==='operations' && <OperationsPanel key={workspaceId}/>}
       {!prefs && tab==='notifications' && <div className="panel ws-panel">Personal preferences unavailable. Use Refresh to retry.</div>}
     </>}
   </section>

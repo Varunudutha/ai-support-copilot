@@ -48,7 +48,7 @@ async function visitorFilter(request: Request, workspaceId: string, origin: stri
   const conversationId = id.parse(request.params.conversationId).toLowerCase()
   const token = parseVisitorToken(request.get('Authorization'))
   if (!token) throw new AppError('Visitor session required', 401, 'WIDGET_SESSION_REQUIRED')
-  return { _id: conversationId, workspaceId, channel: 'widget', widgetOrigin: origin, widgetTokenHash: visitorTokenHash(token), widgetExpiresAt: { $gt: new Date() } }
+  return { _id: conversationId, workspaceId, channel: 'widget' as const, widgetOrigin: origin, widgetTokenHash: visitorTokenHash(token), widgetExpiresAt: { $gt: new Date() } }
 }
 
 async function publicView(response: Response, workspaceId: string, conversationId: string, status = 200, token?: string) {

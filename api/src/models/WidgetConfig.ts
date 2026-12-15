@@ -93,9 +93,8 @@ const widgetConfigSchema = new Schema({
   },
 })
 
-widgetConfigSchema.pre('save', function (next) {
+widgetConfigSchema.pre('save', function () {
   this.updatedAt = new Date()
-  next()
 })
 
 export type WidgetConfigDocument = InferSchemaType<typeof widgetConfigSchema>
