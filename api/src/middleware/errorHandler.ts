@@ -9,6 +9,16 @@ export const notFound: RequestHandler = (_request, _response, next) => {
 }
 
 export const errorHandler: ErrorRequestHandler = (error: unknown, _request, response, _next) => {
+  if (typeof error === 'object' && error !== null && 'type' in error) {
+    if (error.type === 'entity.parse.failed') {
+      response.status(400).json({ error: { code: 'INVALID_JSON', message: 'Malformed JSON request' } })
+      return
+    }
+    if (error.type === 'entity.too.large') {
+      response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } })
+      return
+    }
+  }
   if (error instanceof ZodError) {
     response.status(400).json({
       error: {
@@ -31,7 +41,10 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, _request, resp
   }
 
   const appError = error instanceof AppError ? error : new AppError('An unexpected error occurred')
-  if (appError.statusCode >= 500) console.error(error)
+  if (appError.statusCode >= 500) {
+    if (env.NODE_ENV === 'production') console.error('API request failed', { code: appError.code, status: appError.statusCode })
+    else console.error(error)
+  }
   response.status(appError.statusCode).json({
     error: {
       code: appError.code,

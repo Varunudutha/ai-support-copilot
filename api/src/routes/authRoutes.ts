@@ -5,8 +5,8 @@ import { requireTrustedOrigin } from '../middleware/requireTrustedOrigin.js'
 
 const router = Router()
 
-router.post('/register', register)
-router.post('/login', login)
+router.post('/register', requireTrustedOrigin, register)
+router.post('/login', requireTrustedOrigin, login)
 router.post('/refresh', requireTrustedOrigin, refresh)
 router.post('/logout', requireTrustedOrigin, logout)
 router.post('/logout-all', requireAuth, logoutAll)

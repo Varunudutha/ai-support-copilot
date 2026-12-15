@@ -23,6 +23,10 @@ import { AppError } from './utils/appError.js'
 export const app = express()
 
 app.disable('x-powered-by')
+app.use('/api', (_request, response, next) => {
+  response.setHeader('Cache-Control', 'no-store')
+  next()
+})
 app.set('trust proxy', env.TRUST_PROXY_HOPS)
 app.use(helmet())
 const dashboardCors = cors({
@@ -51,7 +55,14 @@ const authLimiter = rateLimit({
   handler: (_request, _response, next) => next(new AppError('Too many authentication attempts. Please try again later.', 429, 'RATE_LIMITED')),
 })
 
-app.use('/api/auth', authLimiter, authRoutes)
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false,
+  handler: (_request, _response, next) => next(new AppError('Too many refresh attempts. Please sign in again later.', 429, 'RATE_LIMITED')),
+})
+app.use('/api/auth/login', authLimiter)
+app.use('/api/auth/register', authLimiter)
+app.use('/api/auth/refresh', refreshLimiter)
+app.use('/api/auth', authRoutes)
 app.use('/api/workspaces/:workspaceId/knowledge-documents', knowledgeDocumentRoutes)
 app.use('/api/workspaces/:workspaceId/conversations', conversationRoutes)
 app.use('/api/workspaces/:workspaceId/widget', widgetRoutes)

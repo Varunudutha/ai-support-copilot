@@ -7,6 +7,7 @@ import { RefreshSession } from '../models/RefreshSession.js'
 import { AppError } from '../utils/appError.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { hashRefreshToken } from '../utils/tokens.js'
+import { isBcryptPasswordLength, isRefreshTokenShape } from '../services/securityPolicy.js'
 import { clearRefreshCookie, issueSession, REFRESH_COOKIE_NAME } from '../services/sessionService.js'
 
 const passwordSchema = z.string()
@@ -15,6 +16,7 @@ const passwordSchema = z.string()
   .regex(/[a-z]/, 'Password must include a lowercase letter')
   .regex(/[A-Z]/, 'Password must include an uppercase letter')
   .regex(/[0-9]/, 'Password must include a number')
+  .refine(isBcryptPasswordLength, 'Password must be at most 72 UTF-8 bytes')
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(80),
@@ -72,12 +74,20 @@ export const login = asyncHandler(async (request: Request, response: Response) =
 
 export const refresh = asyncHandler(async (request: Request, response: Response) => {
   const token = request.cookies?.[REFRESH_COOKIE_NAME] as string | undefined
-  if (!token) throw new AppError('Your session has expired. Please sign in again.', 401, 'SESSION_EXPIRED')
+  if (!isRefreshTokenShape(token)) {
+    clearRefreshCookie(response)
+    throw new AppError('Your session has expired. Please sign in again.', 401, 'SESSION_EXPIRED')
+  }
 
   const tokenHash = hashRefreshToken(token)
   const existing = await RefreshSession.findOne({ tokenHash }).select('+tokenHash')
 
   if (!existing) {
+    clearRefreshCookie(response)
+    throw new AppError('Your session has expired. Please sign in again.', 401, 'SESSION_EXPIRED')
+  }
+
+  if (existing.expiresAt <= new Date()) {
     clearRefreshCookie(response)
     throw new AppError('Your session has expired. Please sign in again.', 401, 'SESSION_EXPIRED')
   }
@@ -111,7 +121,7 @@ export const refresh = asyncHandler(async (request: Request, response: Response)
 
 export const logout = asyncHandler(async (request: Request, response: Response) => {
   const token = request.cookies?.[REFRESH_COOKIE_NAME] as string | undefined
-  if (token) {
+  if (isRefreshTokenShape(token)) {
     await RefreshSession.updateOne(
       { tokenHash: hashRefreshToken(token), revokedAt: null },
       { $set: { revokedAt: new Date() } },

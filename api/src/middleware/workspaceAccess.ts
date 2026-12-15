@@ -1,8 +1,17 @@
 import mongoose from 'mongoose'
 import type { RequestHandler } from 'express'
+import { rateLimit } from 'express-rate-limit'
+import { workspaceQuotaKey } from '../services/securityPolicy.js'
 import { authorizeWorkspaceAccess } from '../services/workspaceService.js'
 import type { WorkspaceRole } from '../models/Membership.js'
 import { AppError } from '../utils/appError.js'
+
+// Per-process safety limit, separate from public-widget quotas.
+const workspaceLimiter = rateLimit({
+  windowMs: 60_000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false,
+  keyGenerator: request => workspaceQuotaKey(request.authUser!.id, request.workspace!.id),
+  handler: (_request, _response, next) => next(new AppError('Too many workspace requests. Please retry shortly.', 429, 'RATE_LIMITED')),
+})
 
 export const requireWorkspaceAccess: RequestHandler = async (request, _response, next) => {
   try {
@@ -24,7 +33,7 @@ export const requireWorkspaceAccess: RequestHandler = async (request, _response,
       slug: workspace.slug,
       role,
     }
-    next()
+    return workspaceLimiter(request, _response, next)
   } catch (error) {
     next(error)
   }

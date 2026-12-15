@@ -58,6 +58,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [memberships, setMemberships] = useState<WorkspaceMembership[]>([])
   const [accessToken, setAccessToken] = useState<string | null>(null)
+  const latestToken = useRef<string | null>(null)
+  const refreshPromise = useRef<Promise<string> | null>(null)
+  const authEpoch = useRef(0)
+  const logoutPromise = useRef<Promise<void> | null>(null)
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => {
     try { return localStorage.getItem(ACTIVE_WORKSPACE_KEY) } catch { return null }
   })
@@ -70,16 +74,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       credentials: 'include',
     })
     const data = await readJson<{ user: AuthUser; memberships: WorkspaceMembership[] }>(response)
+    latestToken.current = token
     setAccessToken(token)
     setUser(data.user)
     setMemberships(data.memberships)
   }, [])
 
   const refreshAccessToken = useCallback(async (): Promise<string> => {
-    const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
-    const data = await readJson<{ accessToken: string }>(response)
-    setAccessToken(data.accessToken)
-    return data.accessToken
+    if (refreshPromise.current) return refreshPromise.current
+    const epoch = authEpoch.current
+    const pending = (async () => {
+      const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
+      const data = await readJson<{ accessToken: string }>(response)
+      if (authEpoch.current !== epoch) throw new Error('Session changed')
+      latestToken.current = data.accessToken
+      setAccessToken(data.accessToken)
+      return data.accessToken
+    })()
+    refreshPromise.current = pending
+    try { return await pending } finally {
+      if (refreshPromise.current === pending) refreshPromise.current = null
+    }
   }, [])
 
   useEffect(() => {
@@ -102,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void bootstrapPromise.then((result) => {
       if (cancelled) return
       if (result) {
+        latestToken.current = result.token
         setAccessToken(result.token)
         setUser(result.user)
         setMemberships(result.memberships)
@@ -116,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
+    if (logoutPromise.current) await logoutPromise.current
     const response = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -127,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [acceptTokenAndLoadProfile])
 
   const signUp = useCallback(async (fullName: string, email: string, password: string) => {
+    if (logoutPromise.current) await logoutPromise.current
     const response = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -149,26 +167,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return fetch(`/api${path}`, { ...init, headers, credentials: 'include' })
     }
 
-    let response = await perform(accessToken)
+    const requestToken = latestToken.current
+    const epoch = authEpoch.current
+    let response = await perform(requestToken)
     if (response.status === 401 && !path.startsWith('/auth/')) {
       try {
-        const nextToken = await refreshAccessToken()
+        if (authEpoch.current !== epoch) throw new Error('Session changed')
+        const nextToken = latestToken.current && latestToken.current !== requestToken ? latestToken.current : await refreshAccessToken()
+        if (authEpoch.current !== epoch) throw new Error('Session changed')
         response = await perform(nextToken)
       } catch {
-        setUser(null)
-        setMemberships([])
-        setAccessToken(null)
+        if (authEpoch.current === epoch) {
+          latestToken.current = null
+          setUser(null)
+          setMemberships([])
+          setAccessToken(null)
+        }
         throw new Error('Your session has expired. Please sign in again.')
       }
     }
     return readJson<T>(response)
-  }, [accessToken, effectiveWorkspaceId, refreshAccessToken])
+  }, [effectiveWorkspaceId, refreshAccessToken])
 
   const signOut = useCallback(async () => {
     // Clear the client session immediately so a slow or unavailable API cannot
     // leave the user stuck on the dashboard. The server revokes the refresh
     // session and clears the HttpOnly cookie when the request reaches it.
-    void fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => undefined)
+    authEpoch.current += 1
+    latestToken.current = null
+    const pending = refreshPromise.current
+    // Wait for any already-started rotation before revoking its resulting cookie.
+    const revocation = (async () => {
+      if (pending) await pending.catch(() => undefined)
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
+    })().catch(() => undefined)
+    logoutPromise.current = revocation
+    void revocation.finally(() => { if (logoutPromise.current === revocation) logoutPromise.current = null })
 
     setUser(null)
     setMemberships([])
@@ -182,9 +216,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: 'POST',
       body: JSON.stringify({ name, industry }),
     })
-    const token = accessToken ?? await refreshAccessToken()
+    const token = latestToken.current ?? await refreshAccessToken()
     await acceptTokenAndLoadProfile(token)
-  }, [accessToken, acceptTokenAndLoadProfile, apiRequest, refreshAccessToken])
+  }, [acceptTokenAndLoadProfile, apiRequest, refreshAccessToken])
 
   const setActiveWorkspace = useCallback((workspaceId: string) => {
     setActiveWorkspaceId(workspaceId)
