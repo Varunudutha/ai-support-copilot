@@ -11,9 +11,12 @@ type Config = {
   maxSources: number
   maxConversationHistory: number
   fallbackMessage: string
+  autoEscalate: boolean
+  escalationThreshold: number
+  confidenceThreshold: number
 }
-type Answer = { answer: string; grounded: boolean; model: string; citations: { citationId: string; sourceName: string; excerpt: string }[] }
-const pick = (c: Config): Config => ({ customInstructions: c.customInstructions, tone: c.tone, responseLength: c.responseLength, language: c.language, maxSources: c.maxSources, maxConversationHistory: c.maxConversationHistory, fallbackMessage: c.fallbackMessage })
+type Answer = { answer: string; grounded: boolean; model: string; confidence?: number; handoffRecommended?: string | null; citations: { citationId: string; sourceName: string; excerpt: string }[] }
+const pick = (c: Config): Config => ({ customInstructions: c.customInstructions, tone: c.tone, responseLength: c.responseLength, language: c.language, maxSources: c.maxSources, maxConversationHistory: c.maxConversationHistory, fallbackMessage: c.fallbackMessage, autoEscalate: c.autoEscalate ?? true, escalationThreshold: c.escalationThreshold ?? 70, confidenceThreshold: c.confidenceThreshold ?? 50 })
 const message = (e: unknown) => e instanceof Error ? e.message : 'Request failed. Please retry.'
 
 export function AIAssistantPage() {
@@ -82,14 +85,19 @@ export function AIAssistantPage() {
           <label>Fallback message<textarea rows={3} maxLength={500} required value={config.fallbackMessage} onChange={e => change('fallbackMessage',e.target.value)}/><small>Shown when no verifiable source is found.</small></label>
           </fieldset>
         </section>
-        <section className="panel ai-panel"><h2><ShieldCheck size={18}/> Grounding and handoff</h2><p>Source citations remain visible for grounded answers. Automatic escalation and confidence thresholds are not yet enforced; use manual agent handoff.</p></section>
+        <section className="panel ai-panel"><h2><ShieldCheck size={18}/> Grounding and handoff</h2><p>Evidence scores are retrieval similarity signals, not probabilities of correctness. Dashboard conversations can be routed to the unassigned human support queue.</p>
+          <fieldset disabled={!canEdit || saving || asking}>
+            <label><span><input style={{width:'auto'}} type="checkbox" checked={config.autoEscalate} onChange={e => change('autoEscalate', e.target.checked)}/> Enable automatic human handoff</span></label>
+            <label>Minimum answer evidence score (0–100)<input type="number" min={0} max={100} step={1} required value={Number.isNaN(config.confidenceThreshold) ? '' : config.confidenceThreshold} onChange={e => change('confidenceThreshold', e.target.valueAsNumber)}/><small>Answers below this score are replaced with the fallback, even if handoff is disabled.</small></label>
+            <label>Handoff evidence threshold (0–100)<input type="number" min={0} max={100} step={1} required value={Number.isNaN(config.escalationThreshold) ? '' : config.escalationThreshold} onChange={e => change('escalationThreshold', e.target.valueAsNumber)}/><small>When enabled, low evidence, unsupported questions and AI service failures trigger handoff.</small></label>
+          </fieldset></section>
         {canEdit && <div className="ai-actions"><button type="button" className="button button-secondary" disabled={!dirty || saving || asking} onClick={() => {setConfig(saved ? {...saved} : null); setError(''); setNotice('')}}>Discard changes</button><button className="button button-primary" disabled={!dirty || saving || asking}><Save size={15}/>{saving ? 'Saving…' : 'Save changes'}</button></div>}
       </form>
       <section className="panel ai-panel ai-preview"><h2><Sparkles size={18}/> Test assistant</h2><p>Ask a real question using saved settings and indexed documents. This does not create a customer conversation.</p>
         <form onSubmit={ask}><label>Customer question<textarea rows={4} maxLength={2000} value={question} onChange={e => setQuestion(e.target.value)} placeholder="What is your return policy?"/></label><button className="button button-primary" disabled={dirty || asking || saving || question.trim().length < 3}>{asking ? 'Generating…' : 'Ask assistant'}</button></form>
         {dirty && <p>Save or discard changes before testing.</p>}
         {askError && <div className="ai-feedback ai-error" role="alert">{askError}</div>}
-        {answer && <div className="ai-answer" role="status"><strong>{answer.grounded ? 'Grounded answer' : 'Not found in knowledge base'}</strong><p>{answer.answer}</p><small>Model: {answer.model}</small>{answer.citations.map(c => <details key={c.citationId}><summary>{c.sourceName} · {c.citationId}</summary><p>{c.excerpt}</p></details>)}</div>}
+        {answer && <div className="ai-answer" role="status"><strong>{answer.grounded ? 'Grounded answer' : 'Not found in knowledge base'}</strong><p>{answer.answer}</p><small>Model: {answer.model} · Evidence score: {answer.confidence ?? 'Unavailable'} / 100</small>{answer.handoffRecommended && <p role="status">Would route to human support: {answer.handoffRecommended.replace(/_/g, ' ')}. Preview does not create or change a conversation.</p>}{answer.citations.map(c => <details key={c.citationId}><summary>{c.sourceName} · {c.citationId}</summary><p>{c.excerpt}</p></details>)}</div>}
       </section>
     </div>}
   </section>

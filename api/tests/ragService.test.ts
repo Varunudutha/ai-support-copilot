@@ -107,3 +107,21 @@ describe('workspace AI preferences', () => {
     expect(ollamaMock.mock.calls[0]?.[1].context).not.toContain('PRIVATE HISTORY MARKER')
   })
 })
+
+
+describe('minimum evidence', () => {
+  it('abstains below the configured threshold despite a valid citation', async () => {
+    searchMock.mockResolvedValue([{ ...chunk, score: 0.61 }])
+    ollamaMock.mockResolvedValue({ answer: '30 days.', citationIds: ['S1'] })
+    const result = await generateRagAnswer('workspace-1', 'Return window?', 5, {
+      aiConfig: { confidenceThreshold: 75, fallbackMessage: 'Please contact support.' },
+    })
+    expect(result).toMatchObject({ grounded: false, confidence: 61, citations: [], answer: 'Please contact support.' })
+  })
+  it('accepts evidence equal to the minimum', async () => {
+    searchMock.mockResolvedValue([{ ...chunk, score: 0.75 }])
+    ollamaMock.mockResolvedValue({ answer: '30 days.', citationIds: ['S1'] })
+    const result = await generateRagAnswer('workspace-1', 'Return window?', 5, { aiConfig: { confidenceThreshold: 75 } })
+    expect(result).toMatchObject({ grounded: true, confidence: 75 })
+  })
+})

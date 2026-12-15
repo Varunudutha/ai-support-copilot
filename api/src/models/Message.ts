@@ -48,6 +48,8 @@ const messageSchema = new Schema({
     minlength: 1,
     maxlength: 20_000,
   },
+  aiEvidenceScore: { type: Number, min: 0, max: 100, default: null },
+  aiHandoffReason: { type: String, enum: ['ungrounded', 'low_evidence', 'service_unavailable'], default: null },
   citations: {
     type: [messageCitationSchema],
     default: [],

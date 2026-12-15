@@ -8,7 +8,8 @@ import { Membership } from '../models/Membership.js'
 import { AIConfig } from '../models/AIConfig.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { AppError } from '../utils/appError.js'
-import { generateRagAnswer } from '../services/ragService.js'
+import { generateRagAnswer, RAG_NO_ANSWER, type RagAnswer } from '../services/ragService.js'
+import { decideHandoff, HANDOFF_MESSAGE, SERVICE_UNAVAILABLE_MESSAGE } from '../services/aiEscalationPolicy.js'
 
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -117,83 +118,63 @@ async function generateConversationReply(
   workspaceId: string,
   conversationId: string,
   content: string,
-  conversation: { status: string; assignedTo?: unknown },
+  conversation: { status: string; assignedTo?: unknown; messageCount: number; lastMessageAt: Date },
 ) {
-  // Generate AI response if conversation is open and not assigned to a human agent
-  let aiMessage: import('../models/Message.js').MessageDocument | null = null
+  if (conversation.status !== 'open' || conversation.assignedTo) return null
 
-  if (conversation.status === 'open' && !conversation.assignedTo) {
+  try {
+    const aiConfig = await AIConfig.findOne({ workspaceId }).lean()
+    let result: RagAnswer | null = null
     try {
-      // Fetch AI config for this workspace
-      const aiConfig = await AIConfig.findOne({ workspaceId: workspaceId }).lean()
-
-      // Fetch recent conversation history for context
-      const historyMessages = await Message.find({
-        conversationId,
-        workspaceId: workspaceId,
+      const maxHistory = aiConfig?.maxConversationHistory ?? 5
+      const history = maxHistory > 0 ? await Message.find({ conversationId, workspaceId })
+        .sort({ createdAt: -1, _id: -1 }).limit(maxHistory).lean() : []
+      result = await generateRagAnswer(workspaceId, content, aiConfig?.maxSources ?? 5, {
+        conversationHistory: history.reverse().map(msg => ({
+          senderType: msg.senderType, content: msg.content, createdAt: msg.createdAt.toISOString(),
+        })),
+        aiConfig: aiConfig ?? undefined,
       })
-        .sort({ createdAt: -1 })
-        .limit(Math.max(1, aiConfig?.maxConversationHistory ?? 5))
-        .lean()
-
-      const conversationHistory = historyMessages
-        .reverse()
-        .map((msg) => ({
-          senderType: msg.senderType,
-          content: msg.content,
-          createdAt: msg.createdAt.toISOString(),
-        }))
-
-      const ragResult = await generateRagAnswer(workspaceId, content, aiConfig?.maxSources ?? 5, {
-        conversationHistory,
-        aiConfig: {
-          customInstructions: aiConfig?.customInstructions,
-          tone: aiConfig?.tone,
-          responseLength: aiConfig?.responseLength,
-          language: aiConfig?.language,
-          maxConversationHistory: aiConfig?.maxConversationHistory,
-          includeSources: aiConfig?.includeSources,
-          maxSources: aiConfig?.maxSources,
-          fallbackMessage: aiConfig?.fallbackMessage,
-        },
-      })
-
-      // Convert RAG citations to the format expected by Message model
-      const citationsForStorage = ragResult.grounded
-        ? ragResult.citations.map((c) => ({
-            citationId: c.citationId,
-            id: c.id,
-            documentId: c.documentId,
-            chunkIndex: c.chunkIndex,
-            sourceName: c.sourceName,
-            mimeType: c.mimeType,
-            pageCount: c.pageCount,
-            score: c.score,
-            excerpt: c.excerpt,
-          }))
-        : []
-
-      aiMessage = await Message.create({
-        workspaceId: workspaceId,
-        conversationId,
-        senderType: 'assistant',
-        senderId: null,
-        content: ragResult.answer,
-        citations: citationsForStorage,
-      })
-
-      await Conversation.findOneAndUpdate(
-        { _id: conversationId, workspaceId: workspaceId, status: { $ne: 'closed' } },
-        { $set: { lastMessageAt: aiMessage.createdAt }, $inc: { messageCount: 1 } },
-        { new: true },
-      ).catch(() => undefined)
     } catch (error) {
-      // Log but don't fail the customer message if AI generation fails
-      console.error('AI response generation failed:', error)
+      // Do not expose internal service errors to customers.
+      console.error('AI generation unavailable:', error instanceof Error ? error.name : 'unknown')
     }
-  }
 
-  return aiMessage
+    const handoff = decideHandoff(result ?? { grounded: false, unavailable: true }, aiConfig)
+    const answer = handoff
+      ? `${result ? (aiConfig?.fallbackMessage || RAG_NO_ANSWER) : SERVICE_UNAVAILABLE_MESSAGE} ${HANDOFF_MESSAGE}`
+      : result?.answer || SERVICE_UNAVAILABLE_MESSAGE
+    const citations = !handoff && result?.grounded ? result.citations : []
+
+    // Atlas replica-set transactions keep the message and conversation update atomic.
+    // Compare the input snapshot so a concurrent agent action or newer message wins.
+    const session = await mongoose.startSession()
+    try {
+      return await session.withTransaction(async () => {
+        const now = new Date()
+        const updated = await Conversation.findOneAndUpdate({
+          _id: conversationId, workspaceId, status: 'open', assignedTo: null,
+          messageCount: conversation.messageCount, lastMessageAt: conversation.lastMessageAt,
+        }, {
+          $set: { lastMessageAt: now, ...(handoff ? { status: 'pending' } : {}) },
+          $inc: { messageCount: 1 },
+        }, { new: true, session })
+        if (!updated) return null
+        return await new Message({
+          workspaceId, conversationId, senderType: 'assistant', senderId: null,
+          content: answer, citations,
+          aiEvidenceScore: result?.confidence ?? null, aiHandoffReason: handoff,
+          createdAt: now,
+        }).save({ session })
+      })
+    } finally {
+      await session.endSession()
+    }
+  } catch (error) {
+    // The already-persisted customer message remains available to support staff.
+    console.error('Unable to persist AI reply:', error instanceof Error ? error.name : 'unknown')
+    return null
+  }
 }
 
 export const createConversation = asyncHandler(async (request: Request, response: Response) => {
@@ -285,16 +266,12 @@ export const createConversation = asyncHandler(async (request: Request, response
       conversation,
     )
 
-    if (aiMessage) {
-      conversation.messageCount += 1
-      conversation.lastMessageAt = aiMessage.createdAt
-    }
-
+    const latest = await Conversation.findOne({ _id: conversation._id, workspaceId: workspace.id }).lean()
 
     response.status(201).json({
       message: 'Conversation created successfully',
       conversation: (await withCustomers(
-        workspace.id, [conversation.toObject()]
+        workspace.id, [latest ?? conversation.toObject()]
       ))[0],
       customer,
       messages: aiMessage
@@ -637,10 +614,11 @@ export const sendConversationMessage = asyncHandler(async (request: Request, res
       )
     : null
 
+  const latest = await Conversation.findOne({ _id: conversationId, workspaceId: workspace.id }).lean()
   response.status(201).json({
     message: 'Message sent successfully',
     conversation: (await withCustomers(
-      workspace.id, [conversation.toObject()]
+      workspace.id, [latest ?? conversation.toObject()]
     ))[0],
     savedMessage,
     aiMessage: aiMessage ?? undefined,
